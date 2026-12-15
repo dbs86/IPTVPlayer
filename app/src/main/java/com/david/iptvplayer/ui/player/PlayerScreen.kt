@@ -49,6 +49,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -58,15 +59,23 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import com.david.iptvplayer.data.USER_AGENT
+import com.david.iptvplayer.data.UserStore
 import com.david.iptvplayer.player.PlaybackSession
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @HiltViewModel
 class PlayerViewModel @Inject constructor(
     val session: PlaybackSession,
-) : ViewModel()
+    private val userStore: UserStore,
+) : ViewModel() {
+    /** Adds a live channel to "Recently watched". */
+    fun watched(channelId: Int) {
+        viewModelScope.launch { userStore.addRecent(channelId) }
+    }
+}
 
 /**
  * Full-screen playback.
@@ -165,6 +174,16 @@ fun PlayerScreen(
         overlayVisible = true
         delay(4000)
         overlayVisible = false
+    }
+
+    // A live channel counts as "watched" once you've stayed on it for a few seconds,
+    // so flicking through channels doesn't fill the list.
+    LaunchedEffect(index) {
+        val channelId = items[index].liveId
+        if (live && channelId != null) {
+            delay(3000)
+            vm.watched(channelId)
+        }
     }
 
     val focusRequester = remember { FocusRequester() }

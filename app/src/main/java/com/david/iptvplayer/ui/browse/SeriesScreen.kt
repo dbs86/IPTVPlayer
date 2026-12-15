@@ -15,7 +15,13 @@ fun SeriesScreen(
     val state by vm.state.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { vm.ensureLoaded() }
 
-    PillBrowse(state, onSelectCategory = vm::select, onRetry = vm::reload) { series ->
+    PillBrowse(
+        state,
+        onSelectCategory = vm::select,
+        onQuery = vm::setQuery,
+        searchHint = "Search TV shows",
+        onRetry = vm::reload,
+    ) { series ->
         PosterGrid(
             data = series,
             title = { it.name },

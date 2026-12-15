@@ -54,6 +54,25 @@ class XtreamApi @Inject constructor(private val client: OkHttpClient) {
         return (element as? JsonArray)?.mapNotNull { it as? JsonObject } ?: emptyList()
     }
 
+    /**
+     * Downloads and streams the provider's XMLTV guide, keeping only what [parseXmltv] wants.
+     * Big panels serve tens of MB here, so it is parsed as it arrives rather than loaded whole.
+     */
+    suspend fun xmltv(creds: XtreamCredentials, wanted: Set<String>): Map<String, List<Programme>> =
+        withContext(Dispatchers.IO) {
+            val url = "${creds.server}/xmltv.php".toHttpUrl().newBuilder()
+                .addQueryParameter("username", creds.username)
+                .addQueryParameter("password", creds.password)
+                .build()
+            val request = Request.Builder().url(url).header("User-Agent", USER_AGENT).build()
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) throw IOException("Guide returned HTTP ${response.code}")
+                val body = response.body ?: throw IOException("Empty guide")
+                val now = System.currentTimeMillis() / 1000
+                parseXmltv(body.byteStream(), wanted, now - 30 * 60, now + 36 * 3600)
+            }
+        }
+
     suspend fun authenticate(creds: XtreamCredentials): AccountInfo {
         val root = request(creds) as? JsonObject
             ?: throw IOException("Unexpected response from server")

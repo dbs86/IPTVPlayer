@@ -19,7 +19,13 @@ fun MoviesScreen(
     val state by vm.state.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { vm.ensureLoaded() }
 
-    PillBrowse(state, onSelectCategory = vm::select, onRetry = vm::reload) { movies ->
+    PillBrowse(
+        state,
+        onSelectCategory = vm::select,
+        onQuery = vm::setQuery,
+        searchHint = "Search movies",
+        onRetry = vm::reload,
+    ) { movies ->
         PosterGrid(
             data = movies,
             title = { it.name },

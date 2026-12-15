@@ -18,12 +18,17 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.david.iptvplayer.ui.common.CategoryRail
 import com.david.iptvplayer.ui.common.CenterMessage
 import com.david.iptvplayer.ui.common.Pill
+import com.david.iptvplayer.ui.common.SearchField
 import com.david.iptvplayer.ui.theme.Palette
 
 @Composable
@@ -74,42 +79,78 @@ fun <T> BrowseScaffold(
                     .fillMaxHeight(),
                 contentAlignment = Alignment.TopStart,
             ) {
-                if (state.items.isEmpty()) {
-                    Text("Nothing in this category.", Modifier.align(Alignment.Center), color = Palette.Muted)
-                } else {
-                    content(state.items)
-                }
+                // Always shown, even when empty: the content owns the search boxes.
+                content(state.items)
             }
         }
     }
 }
 
-/** Category pills across the top, content underneath. Used by Movies and TV Shows. */
+/**
+ * Category pills across the top with a search box right after "All", content underneath.
+ * Used by Movies and TV Shows. Searching looks through every category.
+ */
 @Composable
 fun <T> PillBrowse(
     state: BrowseState<T>,
     onSelectCategory: (String) -> Unit,
+    onQuery: (String) -> Unit,
+    searchHint: String,
     onRetry: () -> Unit,
     content: @Composable (List<T>) -> Unit,
 ) {
+    var text by remember { mutableStateOf(state.query) }
+    val searching = state.query.isNotBlank()
+
     LoadingOrError(state.loading, state.error, onRetry) {
         Column(Modifier.fillMaxSize()) {
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                items(state.categories) { category ->
+                val first = state.categories.firstOrNull()
+                if (first != null) {
+                    item {
+                        Pill(
+                            text = first.name,
+                            selected = first.id == state.selected && !searching,
+                            onClick = {
+                                text = ""
+                                onQuery("")
+                                onSelectCategory(first.id)
+                            },
+                        )
+                    }
+                }
+                item {
+                    SearchField(
+                        value = text,
+                        onValueChange = {
+                            text = it
+                            onQuery(it)
+                        },
+                        hint = searchHint,
+                        modifier = Modifier.width(230.dp),
+                    )
+                }
+                items(state.categories.drop(1)) { category ->
                     Pill(
                         text = category.name,
-                        selected = category.id == state.selected,
-                        onClick = { onSelectCategory(category.id) },
+                        selected = category.id == state.selected && !searching,
+                        onClick = {
+                            text = ""
+                            onQuery("")
+                            onSelectCategory(category.id)
+                        },
                     )
                 }
             }
             Spacer(Modifier.height(6.dp))
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 if (state.items.isEmpty()) {
-                    Text("Nothing in this category.", Modifier.align(Alignment.Center), color = Palette.Muted)
+                    val message = if (searching) "No matches for “${state.query.trim()}”." else "Nothing in this category."
+                    Text(message, Modifier.align(Alignment.Center), color = Palette.Muted)
                 } else {
                     content(state.items)
                 }

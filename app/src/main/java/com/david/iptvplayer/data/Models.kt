@@ -25,6 +25,21 @@ data class LiveChannel(
     val icon: String?,
     val categoryId: String,
     val number: Int,
+    /** Id this channel uses in the XMLTV guide, if the provider supplies one. */
+    val epgId: String? = null,
+)
+
+/** A TV programme. Times are epoch seconds. */
+data class Programme(
+    val title: String,
+    val description: String?,
+    val start: Long,
+    val stop: Long,
+)
+
+data class ProgrammeHit(
+    val programme: Programme,
+    val channel: LiveChannel,
 )
 
 data class Movie(

@@ -11,6 +11,8 @@ data class PlayItem(
     val subtitle: String? = null,
     /** Channel logo, shown in the player overlay for live TV. */
     val iconUrl: String? = null,
+    /** Live channel id, so the player can record it under "Recently watched". */
+    val liveId: Int? = null,
 )
 
 /**

@@ -48,14 +48,26 @@ Live streams try `.m3u8` first and fall back to `.ts` if that fails.
 The UI follows the design canvas: dark ink background, one blue accent, white focus rings.
 Colours live in `ui/theme/Theme.kt` (`Palette`), shared pieces in `ui/common/Components.kt`.
 
+## Live TV extras (v0.3)
+
+- Preview video in the pane when you rest on a channel
+- Favourites and Recently watched sit under All in the category list
+- Two search boxes: channels, and programmes (finds what is on now or later and plays that channel)
+- On Now / Next with a progress bar under the highlighted channel
+- Movies and TV Shows have a search box right after All
+
 ## Known gaps (next steps)
 
-- Live TV pane shows the channel logo and name only (no preview video or TV guide yet)
+- Live TV preview is a muted low-res stream that starts after a short pause on a channel. It uses one
+  of your provider connections, so it can clash with another device watching on the same line
 - Movies and TV Shows are a pill + poster grid; the hero banner and rows from the design need extra
   data calls (backdrops, plots) and aren't built yet
 - Fonts are the system default (the design uses Sora and Inter)
-- No search, favourites or recently watched yet
-- No EPG (TV guide)
+- Favourites are added from the Favourite button in the Live TV pane (Right from a channel, then OK);
+  there is no long-press shortcut yet
+- Programme search needs the provider's XMLTV guide (`xmltv.php`). It downloads in the background and
+  only covers the next ~36 hours; channels without an EPG id can't be searched by programme
+- No full TV guide grid, only On Now / Next for the highlighted channel
 - Catalogue is cached in memory only, so it reloads on each launch (Room cache next)
 - Credentials are stored unencrypted in app-private storage
 - No resume position for movies/episodes
