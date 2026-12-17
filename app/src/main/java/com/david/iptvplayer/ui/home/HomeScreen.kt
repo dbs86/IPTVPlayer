@@ -33,6 +33,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.david.iptvplayer.ui.account.AccountScreen
+import com.david.iptvplayer.ui.appearance.AppearanceScreen
 import com.david.iptvplayer.ui.browse.LiveTvScreen
 import com.david.iptvplayer.ui.browse.MoviesScreen
 import com.david.iptvplayer.ui.browse.SeriesScreen
@@ -43,7 +44,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val TABS = listOf("Live TV", "Movies", "TV Shows", "Account")
+private val TABS = listOf("Live TV", "Movies", "TV Shows", "Appearance", "Account")
 
 @Composable
 fun HomeScreen(
@@ -112,6 +113,7 @@ fun HomeScreen(
             0 -> LiveTvScreen(onPlay = onPlay)
             1 -> MoviesScreen(onPlay = onPlay)
             2 -> SeriesScreen(onOpenSeries = onOpenSeries)
+            3 -> AppearanceScreen()
             else -> AccountScreen(onLogout = onLogout)
         }
     }

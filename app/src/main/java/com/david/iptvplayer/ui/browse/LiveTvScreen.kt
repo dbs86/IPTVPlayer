@@ -52,6 +52,7 @@ import com.david.iptvplayer.ui.common.FocusableSurface
 import com.david.iptvplayer.ui.common.KeyHint
 import com.david.iptvplayer.ui.common.LogoTile
 import com.david.iptvplayer.ui.common.SearchField
+import com.david.iptvplayer.ui.theme.LocalAppearance
 import com.david.iptvplayer.ui.theme.Palette
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
@@ -69,6 +70,7 @@ fun LiveTvScreen(
     val favourites by vm.favourites.collectAsStateWithLifecycle()
     val programmes by vm.programmes.collectAsStateWithLifecycle()
     val guideStatus by vm.guideStatus.collectAsStateWithLifecycle()
+    val appearance = LocalAppearance.current
     LaunchedEffect(Unit) {
         vm.ensureLoaded()
         vm.ensureGuide()
@@ -155,7 +157,7 @@ fun LiveTvScreen(
             Row(Modifier.weight(1f).fillMaxWidth()) {
                 Box(
                     modifier = Modifier
-                        .width(340.dp)
+                        .width(appearance.listWidth.dp)
                         .fillMaxHeight(),
                 ) {
                     when {
@@ -240,7 +242,7 @@ private fun ChannelRow(
                 modifier = Modifier.weight(1f),
                 fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
+                maxLines = LocalAppearance.current.nameLines,
                 overflow = TextOverflow.Ellipsis,
             )
             if (favourite) {
@@ -323,7 +325,7 @@ private fun ProgrammeRow(
                     text = hit.programme.title,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
+                    maxLines = LocalAppearance.current.nameLines,
                     overflow = TextOverflow.Ellipsis,
                 )
                 val time = "${formatClock(hit.programme.start)} – ${formatClock(hit.programme.stop)}"
@@ -331,7 +333,7 @@ private fun ProgrammeRow(
                     text = "$time · ${hit.channel.name}",
                     fontSize = 12.sp,
                     color = Palette.Muted,
-                    maxLines = 1,
+                    maxLines = LocalAppearance.current.nameLines,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -371,7 +373,7 @@ private fun ChannelPane(
                     text = channel.name,
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Bold,
-                    maxLines = 1,
+                    maxLines = LocalAppearance.current.nameLines,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text("Channel ${channel.number}", fontSize = 12.sp, color = Palette.Muted)
@@ -442,7 +444,7 @@ private fun OnNowPanel(epg: List<Programme>?) {
                         text = current.title,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
+                        maxLines = LocalAppearance.current.nameLines,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
@@ -473,7 +475,7 @@ private fun OnNowPanel(epg: List<Programme>?) {
                     Text(
                         text = "${formatClock(next.start)}  ${next.title}",
                         fontSize = 13.sp,
-                        maxLines = 1,
+                        maxLines = LocalAppearance.current.nameLines,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }

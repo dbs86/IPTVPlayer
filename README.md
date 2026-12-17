@@ -56,6 +56,16 @@ Colours live in `ui/theme/Theme.kt` (`Palette`), shared pieces in `ui/common/Com
 - On Now / Next with a progress bar under the highlighted channel
 - Movies and TV Shows have a search box right after All
 
+## Appearance tab (v0.4)
+
+Themes (Midnight, OLED black, Charcoal, Ocean, Sunset, Forest, Violet, Daylight), individual accent,
+background, panel and text colours, font, text size, how many lines Live TV names may use, and the
+channel list width. Changes apply to the whole app instantly and are remembered. Fonts are the ones
+built into Android; custom font files can be added later.
+
+Search boxes no longer open the keyboard when you move onto them: press OK to type, Search on the
+keyboard to jump to the results, Back to stop typing.
+
 ## Known gaps (next steps)
 
 - Live TV preview is a muted low-res stream that starts after a short pause on a channel. It uses one
