@@ -17,8 +17,10 @@ import androidx.navigation.navArgument
 import com.david.iptvplayer.ui.auth.AuthState
 import com.david.iptvplayer.ui.auth.AuthViewModel
 import com.david.iptvplayer.ui.auth.LoginScreen
+import com.david.iptvplayer.ui.categories.CategoriesScreen
 import com.david.iptvplayer.ui.common.CenterMessage
 import com.david.iptvplayer.ui.home.HomeScreen
+import com.david.iptvplayer.ui.movie.MovieDetailScreen
 import com.david.iptvplayer.ui.player.PlayerScreen
 import com.david.iptvplayer.ui.series.SeriesDetailScreen
 
@@ -27,6 +29,9 @@ object Routes {
     const val HOME = "home"
     const val SERIES = "series/{id}"
     const val PLAYER = "player"
+    const val CATEGORIES = "categories"
+    const val MOVIE = "movie/{id}"
+    fun movie(id: Int) = "movie/$id"
     fun series(id: Int) = "series/$id"
 }
 
@@ -63,8 +68,19 @@ private fun NavRoot(authVm: AuthViewModel, state: AuthState) {
             HomeScreen(
                 onPlay = { nav.navigate(Routes.PLAYER) },
                 onOpenSeries = { nav.navigate(Routes.series(it)) },
+                onOpenMovie = { nav.navigate(Routes.movie(it)) },
                 onLogout = authVm::logout,
+                onOpenCategories = { nav.navigate(Routes.CATEGORIES) },
             )
+        }
+        composable(
+            route = Routes.MOVIE,
+            arguments = listOf(navArgument("id") { type = NavType.IntType }),
+        ) {
+            MovieDetailScreen(onPlay = { nav.navigate(Routes.PLAYER) })
+        }
+        composable(Routes.CATEGORIES) {
+            CategoriesScreen()
         }
         composable(
             route = Routes.SERIES,

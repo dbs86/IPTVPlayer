@@ -3,6 +3,7 @@ package com.david.iptvplayer.data
 import android.content.Context
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
@@ -30,6 +31,14 @@ data class Appearance(
     val nameLines: Int = 1,
     /** Width in dp of the Live TV channel list. */
     val listWidth: Int = 340,
+    /** "glass" or "solid" to override the theme's panel style; null follows the theme. */
+    val panelStyle: String? = null,
+    /** 0 = sharp, 1 = rounded, 2 = soft. */
+    val corners: Int = 1,
+    /** Show the theme's gradient backdrop. Off gives a flat background. */
+    val gradient: Boolean = true,
+    /** Play a small muted preview in the Live TV pane. Off frees your provider connection. */
+    val livePreview: Boolean = true,
 )
 
 private val Context.appearanceDataStore by preferencesDataStore(name = "appearance")
@@ -47,6 +56,10 @@ class AppearanceStore @Inject constructor(
     private val scaleKey = floatPreferencesKey("text_scale")
     private val linesKey = intPreferencesKey("name_lines")
     private val widthKey = intPreferencesKey("list_width")
+    private val panelKey = stringPreferencesKey("panel_style")
+    private val cornersKey = intPreferencesKey("corners")
+    private val gradientKey = booleanPreferencesKey("gradient")
+    private val previewKey = booleanPreferencesKey("live_preview")
 
     val flow: Flow<Appearance> = context.appearanceDataStore.data.map { read(it) }
 
@@ -63,6 +76,10 @@ class AppearanceStore @Inject constructor(
             prefs[scaleKey] = next.textScale
             prefs[linesKey] = next.nameLines
             prefs[widthKey] = next.listWidth
+            if (next.panelStyle != null) prefs[panelKey] = next.panelStyle else prefs.remove(panelKey)
+            prefs[cornersKey] = next.corners
+            prefs[gradientKey] = next.gradient
+            prefs[previewKey] = next.livePreview
         }
     }
 
@@ -78,6 +95,10 @@ class AppearanceStore @Inject constructor(
             textScale = p[scaleKey] ?: d.textScale,
             nameLines = p[linesKey] ?: d.nameLines,
             listWidth = p[widthKey] ?: d.listWidth,
+            panelStyle = p[panelKey],
+            corners = p[cornersKey] ?: d.corners,
+            gradient = p[gradientKey] ?: d.gradient,
+            livePreview = p[previewKey] ?: d.livePreview,
         )
     }
 

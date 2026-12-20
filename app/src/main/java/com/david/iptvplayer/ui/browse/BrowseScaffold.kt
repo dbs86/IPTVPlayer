@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.david.iptvplayer.ui.common.CategoryRail
 import com.david.iptvplayer.ui.common.CenterMessage
+import com.david.iptvplayer.ui.common.PinDialog
 import com.david.iptvplayer.ui.common.Pill
 import com.david.iptvplayer.ui.common.SearchField
 import com.david.iptvplayer.ui.theme.Palette
@@ -53,21 +54,56 @@ private fun LoadingOrError(
     }
 }
 
+/**
+ * Wraps category selection so a locked category asks for the PIN first.
+ * Returns the function to call when a category is picked.
+ */
+@Composable
+private fun <T> gatedSelect(
+    state: BrowseState<T>,
+    onSelect: (String) -> Unit,
+    onUnlock: (String) -> Unit,
+): (String) -> Unit {
+    var asking by remember { mutableStateOf<String?>(null) }
+    asking?.let { id ->
+        PinDialog(
+            title = "Enter PIN",
+            subtitle = "This category is locked.",
+            onEntered = { entered ->
+                if (entered == state.pin) {
+                    onUnlock(id)
+                    onSelect(id)
+                    asking = null
+                    null
+                } else {
+                    "Wrong PIN"
+                }
+            },
+            onDismiss = { asking = null },
+        )
+    }
+    return { id ->
+        if (state.categories.any { it.id == id && it.locked }) asking = id else onSelect(id)
+    }
+}
+
 /** Category list on the left, content on the right. Used by Live TV. */
 @Composable
 fun <T> BrowseScaffold(
     state: BrowseState<T>,
     onSelectCategory: (String) -> Unit,
+    onUnlock: (String) -> Unit,
     onRetry: () -> Unit,
     content: @Composable (List<T>) -> Unit,
 ) {
+    val select = gatedSelect(state, onSelectCategory, onUnlock)
     LoadingOrError(state.loading, state.error, onRetry) {
         Row(Modifier.fillMaxSize()) {
             CategoryRail(
                 categories = state.categories,
                 counts = state.counts,
                 selectedId = state.selected,
-                onSelect = onSelectCategory,
+                onSelect = select,
                 modifier = Modifier
                     .width(190.dp)
                     .fillMaxHeight(),
@@ -94,11 +130,13 @@ fun <T> BrowseScaffold(
 fun <T> PillBrowse(
     state: BrowseState<T>,
     onSelectCategory: (String) -> Unit,
+    onUnlock: (String) -> Unit,
     onQuery: (String) -> Unit,
     searchHint: String,
     onRetry: () -> Unit,
     content: @Composable (List<T>) -> Unit,
 ) {
+    val select = gatedSelect(state, onSelectCategory, onUnlock)
     var text by remember { mutableStateOf(state.query) }
     val searching = state.query.isNotBlank()
 
@@ -118,7 +156,7 @@ fun <T> PillBrowse(
                             onClick = {
                                 text = ""
                                 onQuery("")
-                                onSelectCategory(first.id)
+                                select(first.id)
                             },
                         )
                     }
@@ -138,10 +176,11 @@ fun <T> PillBrowse(
                     Pill(
                         text = category.name,
                         selected = category.id == state.selected && !searching,
+                        locked = category.locked,
                         onClick = {
                             text = ""
                             onQuery("")
-                            onSelectCategory(category.id)
+                            select(category.id)
                         },
                     )
                 }
@@ -149,7 +188,12 @@ fun <T> PillBrowse(
             Spacer(Modifier.height(6.dp))
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 if (state.items.isEmpty()) {
-                    val message = if (searching) "No matches for “${state.query.trim()}”." else "Nothing in this category."
+                    val message = when {
+                        searching -> "No matches for “${state.query.trim()}”."
+                        state.selected == MYLIST -> "Your list is empty. Hold OK on a poster (or press Menu) to add it."
+                        state.selected == CONTINUE -> "Nothing to continue yet. Anything you stop part-way shows up here."
+                        else -> "Nothing in this category."
+                    }
                     Text(message, Modifier.align(Alignment.Center), color = Palette.Muted)
                 } else {
                     content(state.items)

@@ -2,9 +2,12 @@
 
 package com.david.iptvplayer.ui.common
 
+import com.david.iptvplayer.ui.theme.rounded
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -20,15 +23,19 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
@@ -72,12 +79,20 @@ fun SearchIcon(modifier: Modifier = Modifier, color: Color = Palette.Muted) {
     }
 }
 
+private const val EXIT_NONE = 0
+private const val EXIT_STAY = 1
+private const val EXIT_DOWN = 2
+
 /**
  * Search box that behaves like any other button until you press OK on it.
  *
  * Resting on it with the remote does NOT open the keyboard, so you can still move Left / Right
  * across the tabs and boxes. Press OK to start typing (keyboard opens). Press Search on the
  * keyboard to jump down to the results, Back to stop typing, or Up / Down to move away.
+ *
+ * Both the button and the text field stay in the layout the whole time and focus is handed from
+ * one to the other. Swapping one composable for the other would drop focus for a moment, and
+ * Android would then give it to the first tab (Live TV).
  */
 @Composable
 fun SearchField(
@@ -87,54 +102,74 @@ fun SearchField(
     modifier: Modifier = Modifier,
 ) {
     var editing by remember { mutableStateOf(false) }
-    var hadFocus by remember { mutableStateOf(false) }
-    var returnFocus by remember { mutableStateOf(false) }
-    var moveDown by remember { mutableStateOf(false) }
+    var fieldFocusable by remember { mutableStateOf(false) }
+    var rowFocused by remember { mutableStateOf(false) }
+    var hadFieldFocus by remember { mutableStateOf(false) }
+    var exitRequest by remember { mutableIntStateOf(EXIT_NONE) }
+
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
-    val displayFocus = remember { FocusRequester() }
+    val rowFocus = remember { FocusRequester() }
     val fieldFocus = remember { FocusRequester() }
-    val shape = RoundedCornerShape(50)
+    val clicks = remember { MutableInteractionSource() }
+    val shape = rounded(50)
+    val highlighted = rowFocused || editing
 
-    LaunchedEffect(editing) {
-        if (editing) {
-            hadFocus = false
+    // OK pressed: let the text field take focus, then show it and open the keyboard.
+    LaunchedEffect(fieldFocusable) {
+        if (fieldFocusable) {
             try {
                 fieldFocus.requestFocus()
             } catch (e: IllegalStateException) {
-                editing = false
+                fieldFocusable = false
                 return@LaunchedEffect
             }
+            editing = true
             keyboard?.show()
-        } else if (returnFocus) {
-            returnFocus = false
-            try {
-                displayFocus.requestFocus()
-            } catch (e: IllegalStateException) {
-                return@LaunchedEffect
-            }
-            if (moveDown) {
-                moveDown = false
-                focusManager.moveFocus(FocusDirection.Down)
-            }
         }
     }
 
-    if (!editing) {
-        FocusableSurface(
-            onClick = { editing = true },
-            selected = value.isNotEmpty(),
-            shape = shape,
-            idleColor = Palette.Surface,
-            focusScale = 1.03f,
-            modifier = modifier.focusRequester(displayFocus),
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                SearchIcon(color = Palette.Muted)
+    // Search or Back pressed: hand focus back to the button first, then tidy up.
+    LaunchedEffect(exitRequest) {
+        if (exitRequest != EXIT_NONE) {
+            val moveDown = exitRequest == EXIT_DOWN
+            keyboard?.hide()
+            try {
+                rowFocus.requestFocus()
+            } catch (e: IllegalStateException) {
+                // Nothing to hand focus to; fall through and just reset.
+            }
+            editing = false
+            fieldFocusable = false
+            hadFieldFocus = false
+            exitRequest = EXIT_NONE
+            if (moveDown) focusManager.moveFocus(FocusDirection.Down)
+        }
+    }
+
+    Row(
+        modifier = modifier
+            .scale(if (highlighted) 1.03f else 1f)
+            .clip(shape)
+            .background(
+                when {
+                    highlighted -> Palette.Raised
+                    value.isNotEmpty() -> Palette.Selected
+                    else -> Palette.Surface
+                },
+            )
+            .then(if (highlighted) Modifier.border(3.dp, Palette.Text, shape) else Modifier)
+            .focusRequester(rowFocus)
+            .onFocusChanged { rowFocused = it.isFocused }
+            .clickable(interactionSource = clicks, indication = null) { fieldFocusable = true }
+            .padding(horizontal = 14.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        SearchIcon(color = if (highlighted) Palette.Text else Palette.Muted)
+        Box(Modifier.weight(1f)) {
+            // What you see when not typing (and the hint while the typed box is still empty).
+            if (!editing || value.isEmpty()) {
                 Text(
                     text = value.ifEmpty { hint },
                     color = if (value.isEmpty()) Palette.Muted else Color.Unspecified,
@@ -143,63 +178,42 @@ fun SearchField(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-        }
-    } else {
-        Row(
-            modifier = modifier
-                .clip(shape)
-                .background(Palette.Raised)
-                .border(3.dp, Palette.Text, shape)
-                .padding(horizontal = 14.dp, vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            SearchIcon(color = Palette.Text)
-            Box(Modifier.weight(1f)) {
-                if (value.isEmpty()) {
-                    Text(hint, color = Palette.Muted, fontSize = 13.sp, maxLines = 1)
-                }
-                BasicTextField(
-                    value = value,
-                    onValueChange = onValueChange,
-                    singleLine = true,
-                    textStyle = LocalTextStyle.current.merge(
-                        TextStyle(color = Palette.Text, fontSize = 13.sp),
-                    ),
-                    cursorBrush = SolidColor(Palette.Accent),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(
-                        onSearch = {
-                            keyboard?.hide()
-                            moveDown = true
-                            returnFocus = true
+            // Always in the layout so it can take focus; invisible until you start typing.
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                singleLine = true,
+                textStyle = LocalTextStyle.current.merge(
+                    TextStyle(color = Palette.Text, fontSize = 13.sp),
+                ),
+                cursorBrush = SolidColor(Palette.Accent),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { exitRequest = EXIT_DOWN }),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .alpha(if (editing) 1f else 0f)
+                    .focusRequester(fieldFocus)
+                    .focusProperties { canFocus = fieldFocusable }
+                    .onFocusChanged { state ->
+                        if (state.isFocused) {
+                            hadFieldFocus = true
+                        } else if (hadFieldFocus) {
+                            // Focus moved on (Up / Down): stop editing.
+                            hadFieldFocus = false
                             editing = false
-                        },
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .focusRequester(fieldFocus)
-                        .onFocusChanged { state ->
-                            if (state.isFocused) {
-                                hadFocus = true
-                            } else if (hadFocus) {
-                                // Focus moved elsewhere (Up / Down): stop editing.
-                                hadFocus = false
-                                editing = false
-                            }
+                            fieldFocusable = false
                         }
-                        .onPreviewKeyEvent { event ->
-                            // Back with the keyboard already closed: stop typing, keep focus here.
-                            if (event.type == KeyEventType.KeyDown && event.key == Key.Back) {
-                                returnFocus = true
-                                editing = false
-                                true
-                            } else {
-                                false
-                            }
-                        },
-                )
-            }
+                    }
+                    .onPreviewKeyEvent { event ->
+                        // Back with the keyboard already closed: stop typing, keep focus on the box.
+                        if (event.type == KeyEventType.KeyDown && event.key == Key.Back) {
+                            exitRequest = EXIT_STAY
+                            true
+                        } else {
+                            false
+                        }
+                    },
+            )
         }
     }
 }

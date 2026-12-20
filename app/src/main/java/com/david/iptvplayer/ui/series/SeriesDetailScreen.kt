@@ -1,5 +1,6 @@
 package com.david.iptvplayer.ui.series
 
+import com.david.iptvplayer.ui.theme.rounded
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,12 +17,23 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalContext
+import com.david.iptvplayer.ui.common.openTrailer
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,6 +77,10 @@ fun SeriesDetailScreen(
         detail != null -> DetailContent(
             detail = detail,
             season = state.season,
+            progress = state.progress,
+            resumeEpisodeId = state.resumeEpisodeId,
+            inList = state.inList,
+            onToggleList = vm::toggleMyList,
             onSeason = vm::selectSeason,
             onEpisode = { index ->
                 vm.play(index)
@@ -78,11 +94,54 @@ fun SeriesDetailScreen(
 private fun DetailContent(
     detail: SeriesDetail,
     season: Int,
+    progress: Map<String, Float>,
+    resumeEpisodeId: String?,
+    inList: Boolean,
+    onToggleList: () -> Unit,
     onSeason: (Int) -> Unit,
     onEpisode: (Int) -> Unit,
 ) {
     val episodes = detail.seasons[season].orEmpty()
+    val listState = rememberLazyListState()
+    val resumeFocus = remember { FocusRequester() }
+    var focusedResume by remember { mutableStateOf(false) }
 
+    // Put the cursor on the episode you were last watching, once.
+    LaunchedEffect(episodes, resumeEpisodeId) {
+        val at = episodes.indexOfFirst { it.id == resumeEpisodeId }
+        if (!focusedResume && at >= 0) {
+            listState.scrollToItem(at)
+            delay(150)
+            try {
+                resumeFocus.requestFocus()
+                focusedResume = true
+            } catch (e: IllegalStateException) {
+                // Row not on screen yet; try again next time the list changes.
+            }
+        }
+    }
+
+    val context = LocalContext.current
+    Box(Modifier.fillMaxSize()) {
+        val backdrop = detail.backdrop
+        if (backdrop != null) {
+            AsyncImage(
+                model = backdrop,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                alpha = 0.4f,
+                modifier = Modifier.fillMaxSize(),
+            )
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(Palette.Ink.copy(alpha = 0.95f), Palette.Ink.copy(alpha = 0.7f), Color.Transparent),
+                        ),
+                    ),
+            )
+        }
     Row(
         modifier = Modifier
             .fillMaxSize()
@@ -93,7 +152,7 @@ private fun DetailContent(
             modifier = Modifier
                 .width(190.dp)
                 .aspectRatio(2f / 3f)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(rounded(12.dp))
                 .background(tileColor(detail.name)),
         ) {
             AsyncImage(
@@ -114,6 +173,8 @@ private fun DetailContent(
             )
             val seasonCount = detail.seasons.keys.count { it > 0 }
             val meta = listOfNotNull(
+                detail.year,
+                detail.genre,
                 if (seasonCount > 0) "$seasonCount season${if (seasonCount == 1) "" else "s"}" else null,
                 detail.rating?.takeIf { it != "0" && it != "0.0" }?.let { "★ $it" },
             ).joinToString("  ·  ")
@@ -130,7 +191,27 @@ private fun DetailContent(
                     color = Palette.Muted,
                 )
             }
-            Spacer(Modifier.height(16.dp))
+            detail.cast?.let {
+                Text(
+                    text = "Cast: $it",
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    color = Palette.Muted,
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Pill(
+                    text = if (inList) "★ In My List (remove)" else "☆ Add to My List",
+                    selected = inList,
+                    onClick = onToggleList,
+                )
+                detail.trailer?.let { key ->
+                    Pill(text = "Trailer", selected = false, onClick = { openTrailer(context, key) })
+                }
+            }
+            Spacer(Modifier.height(12.dp))
 
             if (detail.seasons.isEmpty()) {
                 Text("No episodes available.", color = Palette.Muted)
@@ -146,6 +227,7 @@ private fun DetailContent(
                 }
                 Spacer(Modifier.height(10.dp))
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
@@ -153,7 +235,9 @@ private fun DetailContent(
                         FocusableSurface(
                             onClick = { onEpisode(index) },
                             focusScale = 1.015f,
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(if (episode.id == resumeEpisodeId) Modifier.focusRequester(resumeFocus) else Modifier),
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -175,6 +259,24 @@ private fun DetailContent(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
+                                    val done = progress[episode.id]
+                                    if (done != null && done > 0f) {
+                                        Box(
+                                            Modifier
+                                                .padding(vertical = 3.dp)
+                                                .fillMaxWidth()
+                                                .height(4.dp)
+                                                .clip(rounded(2.dp))
+                                                .background(Palette.Line),
+                                        ) {
+                                            Box(
+                                                Modifier
+                                                    .fillMaxWidth(done.coerceIn(0f, 1f))
+                                                    .height(4.dp)
+                                                    .background(Palette.Accent),
+                                            )
+                                        }
+                                    }
                                     episode.plot?.let {
                                         Text(
                                             text = it,
@@ -191,5 +293,6 @@ private fun DetailContent(
                 }
             }
         }
+    }
     }
 }

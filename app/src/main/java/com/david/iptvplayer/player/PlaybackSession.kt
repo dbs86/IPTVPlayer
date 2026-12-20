@@ -13,6 +13,10 @@ data class PlayItem(
     val iconUrl: String? = null,
     /** Live channel id, so the player can record it under "Recently watched". */
     val liveId: Int? = null,
+    /** For movies and episodes: lets the player save and resume progress. */
+    val track: com.david.iptvplayer.data.WatchTrack? = null,
+    /** Channel number, so it can be typed with the remote's number keys. */
+    val number: Int? = null,
 )
 
 /**

@@ -2,6 +2,7 @@
 
 package com.david.iptvplayer.ui.browse
 
+import com.david.iptvplayer.ui.theme.rounded
 import android.content.Context
 import android.view.LayoutInflater
 import androidx.compose.foundation.background
@@ -68,6 +69,7 @@ fun PreviewBox(
     channel: LiveChannel,
     item: PlayItem,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
     var useFallback by remember(channel.id) { mutableStateOf(false) }
     var showing by remember(channel.id) { mutableStateOf(false) }
@@ -86,7 +88,13 @@ fun PreviewBox(
         onDispose { player.removeListener(listener) }
     }
 
-    LaunchedEffect(channel.id, useFallback) {
+    LaunchedEffect(channel.id, useFallback, enabled) {
+        if (!enabled) {
+            // Preview switched off in Appearance: just show the logo, open no stream.
+            player.stop()
+            player.clearMediaItems()
+            return@LaunchedEffect
+        }
         if (!useFallback) {
             player.stop()
             player.clearMediaItems()
@@ -103,7 +111,7 @@ fun PreviewBox(
 
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
+            .clip(rounded(12.dp))
             .background(if (showing) Color.Black else Palette.Surface),
         contentAlignment = Alignment.Center,
     ) {

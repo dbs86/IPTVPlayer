@@ -6,6 +6,7 @@ import com.david.iptvplayer.player.PlayItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,6 +24,10 @@ enum class GuideStatus { Idle, Loading, Ready, Failed }
 
 private const val GUIDE_MAX_AGE_MS = 3 * 60 * 60 * 1000L
 private const val SHORT_EPG_MAX_AGE_S = 5 * 60L
+private const val DETAIL_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000L
+
+/** Channel and film lists are reused from the device for this long before downloading again. */
+private const val CATALOGUE_MAX_AGE_MS = 12 * 60 * 60 * 1000L
 
 @Singleton
 class XtreamRepository @Inject constructor(
@@ -40,8 +45,51 @@ class XtreamRepository @Inject constructor(
     private val _account = MutableStateFlow<AccountInfo?>(null)
     val account: StateFlow<AccountInfo?> = _account.asStateFlow()
 
-    val server: String? get() = session?.server
-    val username: String? get() = session?.username
+    /** What to show as the server: the host only for M3U, whose address may contain a password. */
+    val server: String?
+        get() = session?.let { if (it.username == M3U_USER) Uri.parse(it.server).host ?: "M3U playlist" else it.server }
+    val username: String? get() = session?.username?.takeIf { it != M3U_USER }
+
+    private fun isM3u(): Boolean = session?.username == M3U_USER
+
+    @Volatile
+    private var m3u: M3uPlaylist? = null
+
+    private suspend fun playlist(force: Boolean = false): M3uPlaylist {
+        m3u?.let { if (!force) return it }
+        val address = creds().server
+        val parsed = withContext(Dispatchers.IO) {
+            val file = api.playlistFile(address, CATALOGUE_MAX_AGE_MS, force)
+            file.bufferedReader().useLines { parseM3u(it) }
+        }
+        m3u = parsed
+        return parsed
+    }
+
+    /** Signs in with an M3U playlist address instead of an Xtream account. */
+    suspend fun loginM3u(rawUrl: String) {
+        var address = rawUrl.trim()
+        if (!address.startsWith("http://", true) && !address.startsWith("https://", true)) address = "http://$address"
+        val creds = XtreamCredentials(address, M3U_USER, "")
+        val parsed = withContext(Dispatchers.IO) {
+            val file = api.playlistFile(address, CATALOGUE_MAX_AGE_MS, force = true)
+            file.bufferedReader().useLines { parseM3u(it) }
+        }
+        if (parsed.live.isEmpty() && parsed.movies.isEmpty() && parsed.series.isEmpty()) {
+            throw IOException("That playlist has no channels in it.")
+        }
+        session = creds
+        m3u = parsed
+        cache.clear()
+        resetGuide()
+        _account.value = AccountInfo(
+            status = "M3U playlist (${parsed.live.size} channels, ${parsed.movies.size} movies, ${parsed.series.size} shows)",
+            expiresAt = null,
+            activeConnections = null,
+            maxConnections = null,
+        )
+        store.save(creds)
+    }
 
     private fun creds(): XtreamCredentials = session ?: error("Not signed in")
 
@@ -63,6 +111,7 @@ class XtreamRepository @Inject constructor(
         val info = api.authenticate(creds)
         session = creds
         cache.clear()
+        api.clearCache()
         resetGuide()
         _account.value = info
         store.save(creds)
@@ -70,13 +119,33 @@ class XtreamRepository @Inject constructor(
 
     suspend fun logout() {
         session = null
+        m3u = null
         cache.clear()
+        api.clearCache()
         resetGuide()
         _account.value = null
         store.clear()
     }
 
+    /** Forgets the saved channel, film and show lists so the next visit downloads them again. */
+    fun refreshCatalogue() {
+        m3u = null
+        cache.clear()
+        api.clearCache()
+        resetGuide()
+    }
+
     suspend fun refreshAccount() {
+        if (isM3u()) {
+            if (_account.value == null) {
+                val p = try { playlist() } catch (e: Exception) { null }
+                _account.value = AccountInfo(
+                    status = if (p != null) "M3U playlist (${p.live.size} channels, ${p.movies.size} movies, ${p.series.size} shows)" else "M3U playlist",
+                    expiresAt = null, activeConnections = null, maxConnections = null,
+                )
+            }
+            return
+        }
         try {
             _account.value = api.authenticate(creds())
         } catch (e: IOException) {
@@ -95,11 +164,13 @@ class XtreamRepository @Inject constructor(
     // ---- Live TV -------------------------------------------------------------------------
 
     suspend fun liveCategories(): List<Category> = cached("liveCategories") {
-        api.list(creds(), "get_live_categories").map(::toCategory)
+        if (isM3u()) return@cached playlist().liveCategories
+        api.cachedList(creds(), "get_live_categories", CATALOGUE_MAX_AGE_MS).map(::toCategory)
     }
 
     suspend fun liveChannels(): List<LiveChannel> = cached("liveChannels") {
-        api.list(creds(), "get_live_streams").mapIndexedNotNull { index, o ->
+        if (isM3u()) return@cached playlist().live
+        api.cachedList(creds(), "get_live_streams", CATALOGUE_MAX_AGE_MS).mapIndexedNotNull { index, o ->
             val id = o.int("stream_id") ?: return@mapIndexedNotNull null
             LiveChannel(
                 id = id,
@@ -152,7 +223,12 @@ class XtreamRepository @Inject constructor(
                 val byEpg = liveChannels()
                     .mapNotNull { channel -> channel.epgId?.lowercase()?.let { it to channel } }
                     .groupBy({ it.first }, { it.second })
-                val index = api.xmltv(creds, byEpg.keys)
+                val index = if (isM3u()) {
+                    val address = playlist().epgUrl ?: throw IOException("This playlist has no guide address")
+                    api.xmltvFrom(address, byEpg.keys)
+                } else {
+                    api.xmltv(creds, byEpg.keys)
+                }
                 guide = index
                 guideChannels = byEpg
                 guideLoadedAt = System.currentTimeMillis()
@@ -165,6 +241,10 @@ class XtreamRepository @Inject constructor(
             }
         }
     }
+
+    /** Programmes in the downloaded guide for one channel (empty until the guide is ready). */
+    fun guideProgrammes(channel: LiveChannel): List<Programme> =
+        channel.epgId?.lowercase()?.let { guide[it] }.orEmpty()
 
     /** Programmes on now or later whose title contains [query], soonest first. */
     fun searchProgrammes(query: String, limit: Int = 120): List<ProgrammeHit> {
@@ -211,6 +291,7 @@ class XtreamRepository @Inject constructor(
     }
 
     private suspend fun fetchShortEpg(channel: LiveChannel): List<Programme> {
+        if (isM3u()) return emptyList()
         val root = api.request(
             creds(),
             "get_short_epg",
@@ -241,11 +322,13 @@ class XtreamRepository @Inject constructor(
     // ---- Movies --------------------------------------------------------------------------
 
     suspend fun movieCategories(): List<Category> = cached("movieCategories") {
-        api.list(creds(), "get_vod_categories").map(::toCategory)
+        if (isM3u()) return@cached playlist().movieCategories
+        api.cachedList(creds(), "get_vod_categories", CATALOGUE_MAX_AGE_MS).map(::toCategory)
     }
 
     suspend fun movies(): List<Movie> = cached("movies") {
-        api.list(creds(), "get_vod_streams").mapNotNull { o ->
+        if (isM3u()) return@cached playlist().movies
+        api.cachedList(creds(), "get_vod_streams", CATALOGUE_MAX_AGE_MS).mapNotNull { o ->
             val id = o.int("stream_id") ?: return@mapNotNull null
             Movie(
                 id = id,
@@ -258,14 +341,40 @@ class XtreamRepository @Inject constructor(
         }
     }
 
+    /** Backdrop, plot, cast and trailer for one film. Empty if the provider has nothing. */
+    suspend fun movieDetail(id: Int): MovieDetail = cached("movieDetail:$id") {
+        if (isM3u()) return@cached MovieDetail()
+        val root = api.cachedRequest(creds(), "get_vod_info", DETAIL_MAX_AGE_MS, mapOf("vod_id" to id.toString())) as? JsonObject
+        val info = root?.get("info") as? JsonObject ?: return@cached MovieDetail()
+        MovieDetail(
+            backdrop = firstUrl(info["backdrop_path"]),
+            plot = (info.str("plot") ?: info.str("description"))?.takeIf { it.isNotBlank() },
+            cast = (info.str("cast") ?: info.str("actors"))?.takeIf { it.isNotBlank() },
+            director = info.str("director")?.takeIf { it.isNotBlank() },
+            genre = info.str("genre")?.takeIf { it.isNotBlank() },
+            year = (info.str("releasedate") ?: info.str("releaseDate") ?: info.str("year"))?.take(4)?.takeIf { it.isNotBlank() },
+            duration = info.str("duration")?.takeIf { it.isNotBlank() && it != "00:00:00" },
+            rating = info.str("rating")?.takeIf { it.isNotBlank() && it != "0" },
+            trailer = info.str("youtube_trailer")?.takeIf { it.isNotBlank() },
+        )
+    }
+
+    private fun firstUrl(e: JsonElement?): String? = when (e) {
+        is JsonArray -> e.firstNotNullOfOrNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.content?.takeIf { c -> c.startsWith("http") } }
+        is kotlinx.serialization.json.JsonPrimitive -> e.content.takeIf { it.startsWith("http") }
+        else -> null
+    }
+
     // ---- TV shows ------------------------------------------------------------------------
 
     suspend fun seriesCategories(): List<Category> = cached("seriesCategories") {
-        api.list(creds(), "get_series_categories").map(::toCategory)
+        if (isM3u()) return@cached playlist().seriesCategories
+        api.cachedList(creds(), "get_series_categories", CATALOGUE_MAX_AGE_MS).map(::toCategory)
     }
 
     suspend fun seriesList(): List<Series> = cached("series") {
-        api.list(creds(), "get_series").mapNotNull { o ->
+        if (isM3u()) return@cached playlist().series
+        api.cachedList(creds(), "get_series", CATALOGUE_MAX_AGE_MS).mapNotNull { o ->
             val id = o.int("series_id") ?: return@mapNotNull null
             Series(
                 id = id,
@@ -278,6 +387,14 @@ class XtreamRepository @Inject constructor(
     }
 
     suspend fun seriesDetail(seriesId: Int): SeriesDetail = cached("seriesDetail:$seriesId") {
+        if (isM3u()) {
+            val p = playlist()
+            val show = p.series.firstOrNull { it.id == seriesId } ?: throw IOException("Series not found")
+            val seasons = p.episodes[seriesId].orEmpty()
+                .groupBy { it.season }.toSortedMap()
+                .mapValues { (_, list) -> list.sortedBy { it.number } }
+            return@cached SeriesDetail(name = show.name, cover = show.cover, plot = null, rating = null, seasons = seasons)
+        }
         val root = api.request(creds(), "get_series_info", mapOf("series_id" to seriesId.toString())) as? JsonObject
             ?: throw IOException("Series not found")
         val info = root["info"] as? JsonObject
@@ -317,32 +434,54 @@ class XtreamRepository @Inject constructor(
             plot = info?.str("plot")?.takeIf { it.isNotBlank() },
             rating = info?.str("rating")?.takeIf { it.isNotBlank() },
             seasons = seasons,
+            backdrop = firstUrl(info?.get("backdrop_path")),
+            cast = info?.str("cast")?.takeIf { it.isNotBlank() },
+            genre = info?.str("genre")?.takeIf { it.isNotBlank() },
+            year = (info?.str("releaseDate") ?: info?.str("releasedate"))?.take(4)?.takeIf { it.isNotBlank() },
+            trailer = info?.str("youtube_trailer")?.takeIf { it.isNotBlank() },
         )
     }
 
     // ---- Stream URLs ---------------------------------------------------------------------
 
     fun livePlayItem(channel: LiveChannel): PlayItem {
-        val base = "${streamBase("live")}/${channel.id}"
+        val direct = channel.url
+        val base = if (direct == null) "${streamBase("live")}/${channel.id}" else ""
         return PlayItem(
             title = channel.name,
-            url = "$base.m3u8",
-            fallbackUrl = "$base.ts",
+            url = direct ?: "$base.m3u8",
+            fallbackUrl = if (direct == null) "$base.ts" else null,
             subtitle = "Channel ${channel.number}",
             iconUrl = channel.icon,
             liveId = channel.id,
+            number = channel.number,
         )
     }
 
     fun moviePlayItem(movie: Movie) = PlayItem(
         title = movie.name,
-        url = "${streamBase("movie")}/${movie.id}.${movie.extension}",
+        url = movie.url ?: "${streamBase("movie")}/${movie.id}.${movie.extension}",
+        track = WatchTrack(
+            key = "m:${movie.id}",
+            title = movie.name,
+            image = movie.poster,
+            movieId = movie.id,
+        ),
     )
 
-    fun episodePlayItem(seriesName: String, episode: Episode) = PlayItem(
+    fun episodePlayItem(seriesId: Int, seriesName: String, cover: String?, episode: Episode) = PlayItem(
         title = "S${episode.season} E${episode.number} · ${episode.title}",
-        url = "${streamBase("series")}/${episode.id}.${episode.extension}",
+        url = episode.url ?: "${streamBase("series")}/${episode.id}.${episode.extension}",
         subtitle = seriesName,
+        track = WatchTrack(
+            key = "e:${episode.id}",
+            title = seriesName,
+            subtitle = "S${episode.season} E${episode.number} · ${episode.title}",
+            image = cover,
+            seriesId = seriesId,
+            season = episode.season,
+            episode = episode.number,
+        ),
     )
 
     private fun streamBase(kind: String): String {

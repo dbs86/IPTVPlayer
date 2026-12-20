@@ -56,6 +56,22 @@ class AuthViewModel @Inject constructor(
         }
     }
 
+    fun loginM3u(url: String) {
+        if (_login.value.busy) return
+        _login.value = LoginUi(busy = true)
+        viewModelScope.launch {
+            try {
+                repo.loginM3u(url)
+                _login.value = LoginUi()
+                _state.value = AuthState.LoggedIn
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _login.value = LoginUi(error = e.userMessage())
+            }
+        }
+    }
+
     fun logout() {
         viewModelScope.launch {
             repo.logout()

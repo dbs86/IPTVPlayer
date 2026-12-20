@@ -1,4 +1,4 @@
-# IPTV Player (Android TV) — v0.1
+# IPTV Player (Android TV) — v0.6
 
 A small Android TV app for Xtream Codes subscriptions with three sections:
 **Live TV**, **Movies** and **TV Shows** (plus an Account tab with expiry and logout).
@@ -66,22 +66,51 @@ built into Android; custom font files can be added later.
 Search boxes no longer open the keyboard when you move onto them: press OK to type, Search on the
 keyboard to jump to the results, Back to stop typing.
 
+## v0.5 additions
+
+- **Fixed signing key.** Add four GitHub secrets (KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS,
+  KEY_PASSWORD) and every build is signed the same way, so new versions install over the old one with
+  no uninstall. Without the secrets the build still works with a throwaway key.
+- **Catalogue cache.** Channel, movie and show lists are saved on the device and reused for 12 hours,
+  so the app opens fast. Account > Refresh lists downloads everything again.
+- **Resume and Continue Watching.** Movies and episodes remember where you stopped. Opening a movie
+  with progress asks Resume or Start from the beginning. Movies and TV Shows have a Continue watching
+  pill; shows open on the season and episode you were last watching.
+- **My List.** Hold OK on a poster (or press Menu) to add a movie or show. Shown with a star and in the
+  My List pill. Shows also have a button on their page.
+- **Hide and lock categories.** Account > Manage categories. Hide any category for good, or set a PIN
+  and lock categories behind it (for example adult). Locked ones show a padlock and ask for the PIN.
+- **Player extras.** Menu key (Right on live TV) opens Options: picture size (Fit / Zoom / Stretch),
+  sleep timer, audio language and subtitles. Live TV: Left = last channel, number keys = jump to a
+  channel number.
+- **Premium looks.** 13 new themes with gradient backdrops and glow, plus Glass or Solid panels,
+  Sharp / Rounded / Soft corners and a gradient on/off switch in the Appearance tab.
+- **Login is encrypted** with the Android Keystore (an older saved login is upgraded automatically).
+
+## v0.6 additions
+
+- **TV Guide tab.** A grid with channels down the side and time across the top (36 hours), built from
+  the provider's XMLTV guide. Only channels that have guide data appear. All rows scroll together;
+  OK on a programme or channel name watches that channel. Filter by All, Favourites or category.
+- **Movie and show pages.** Movies now open a page with backdrop, plot, cast, director, genre, year,
+  duration, Play / Resume / Start over, My List and Trailer (opens in a YouTube app if the TV has one).
+  Show pages gained the backdrop, cast, genre and trailer.
+- **Banner and Continue watching row** on top of the All view in Movies and TV Shows.
+- **M3U playlists.** Sign in with "M3U playlist" instead of Xtream. Entries with /movie/ become movies,
+  names like "Show S01E02" become shows, the rest are live channels. If the playlist header has a
+  url-tvg address it is used for the guide.
+- **Hold OK on a live channel** to favourite it.
+- **Instant launch.** Saved lists open straight away; out-of-date ones refresh quietly in the background.
+- **Live TV preview switch** in Appearance (off frees your provider connection).
+- **Back up / restore settings** in Account: look, favourites, My List, hidden categories, PIN and watch
+  progress, as one file. Needs a file picker on the TV; some boxes don't have one.
+
 ## Known gaps (next steps)
 
-- Live TV preview is a muted low-res stream that starts after a short pause on a channel. It uses one
-  of your provider connections, so it can clash with another device watching on the same line
-- Movies and TV Shows are a pill + poster grid; the hero banner and rows from the design need extra
-  data calls (backdrops, plots) and aren't built yet
-- Fonts are the system default (the design uses Sora and Inter)
-- Favourites are added from the Favourite button in the Live TV pane (Right from a channel, then OK);
-  there is no long-press shortcut yet
-- Programme search needs the provider's XMLTV guide (`xmltv.php`). It downloads in the background and
-  only covers the next ~36 hours; channels without an EPG id can't be searched by programme
-- No full TV guide grid, only On Now / Next for the highlighted channel
-- Catalogue is cached in memory only, so it reloads on each launch (Room cache next)
-- Credentials are stored unencrypted in app-private storage
-- No resume position for movies/episodes
-- M3U playlist support not added yet
+- Live TV preview is a muted low-res stream that starts after a short pause on a channel
+- Fonts are the system default (the design uses Sora and Inter); send font files to use them
+- Guide covers the next ~36 hours and only channels with an EPG id; programme descriptions aren't kept
+- M3U: movies and shows get no backdrop, plot or cast (playlists don't carry them)
 
 ## Notes
 

@@ -12,6 +12,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -23,6 +24,11 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.david.iptvplayer.data.Appearance
@@ -46,6 +52,18 @@ object Palette {
     val OnAccent: Color get() = current.onAccent
     val Live = Color(0xFFD7263D)
 
+    /** Panel colour with no see-through, for pop-up dialogs. */
+    val SolidSurface: Color get() = current.surface.copy(alpha = 1f)
+
+    private var corner by mutableFloatStateOf(1f)
+
+    /** Scales every rounded corner in the app (sharp / rounded / soft). */
+    val CornerScale: Float get() = corner
+
+    fun applyCorners(scale: Float) {
+        if (corner != scale) corner = scale
+    }
+
     /** Used for channel logos and posters that have no image. */
     val Tiles = listOf(
         Color(0xFF2F4E7A),
@@ -62,6 +80,12 @@ object Palette {
         if (current != colors) current = colors
     }
 }
+
+/** A rounded shape whose corners follow the Corners choice in Appearance. */
+fun rounded(radius: Dp): RoundedCornerShape = RoundedCornerShape(radius * Palette.CornerScale)
+
+/** Fully rounded ends (pills): the percentage is kept as is. */
+fun rounded(percent: Int): RoundedCornerShape = RoundedCornerShape(percent)
 
 /** The current Appearance settings, for things like how many lines a name may use. */
 val LocalAppearance = staticCompositionLocalOf { Appearance() }
@@ -96,7 +120,18 @@ fun IptvTheme(content: @Composable () -> Unit) {
     }
 
     // Set the palette before anything below reads it.
-    val colors = remember(appearance) { appearance.resolveColors().also { Palette.apply(it) } }
+    val colors = remember(appearance) {
+        appearance.resolveColors().also {
+            Palette.apply(it)
+            Palette.applyCorners(
+                when (appearance.corners) {
+                    0 -> 0.35f
+                    2 -> 1.8f
+                    else -> 1f
+                },
+            )
+        }
+    }
     val font = Fonts.byId(appearance.fontId).family
     val density = LocalDensity.current
     val scaledDensity = remember(density, appearance.textScale) {
@@ -141,8 +176,34 @@ fun IptvTheme(content: @Composable () -> Unit) {
         MaterialTheme(colorScheme = scheme, typography = Typography().withFont(font)) {
             // The Surface also sets the default content colour, so plain Text is readable everywhere.
             Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                ProvideTextStyle(TextStyle(fontFamily = font)) {
-                    content()
+                // The theme's gradient (and corner glow) is painted once behind every screen.
+                val stops = colors.backdrop
+                val glow = colors.glow
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .then(
+                            if (stops != null && stops.size >= 2) {
+                                Modifier.drawBehind {
+                                    drawRect(Brush.linearGradient(stops))
+                                    if (glow != null) {
+                                        drawRect(
+                                            Brush.radialGradient(
+                                                colors = listOf(glow.copy(alpha = 0.22f), Color.Transparent),
+                                                center = Offset(size.width * 0.92f, size.height * 0.05f),
+                                                radius = size.width * 0.65f,
+                                            ),
+                                        )
+                                    }
+                                }
+                            } else {
+                                Modifier
+                            },
+                        ),
+                ) {
+                    ProvideTextStyle(TextStyle(fontFamily = font)) {
+                        content()
+                    }
                 }
             }
         }

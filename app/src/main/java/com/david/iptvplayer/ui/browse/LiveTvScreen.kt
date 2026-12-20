@@ -1,5 +1,6 @@
 package com.david.iptvplayer.ui.browse
 
+import com.david.iptvplayer.ui.theme.rounded
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -52,6 +53,7 @@ import com.david.iptvplayer.ui.common.FocusableSurface
 import com.david.iptvplayer.ui.common.KeyHint
 import com.david.iptvplayer.ui.common.LogoTile
 import com.david.iptvplayer.ui.common.SearchField
+import com.david.iptvplayer.ui.common.longPressable
 import com.david.iptvplayer.ui.theme.LocalAppearance
 import com.david.iptvplayer.ui.theme.Palette
 import kotlinx.coroutines.delay
@@ -90,7 +92,7 @@ fun LiveTvScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    BrowseScaffold(state, onSelectCategory = vm::select, onRetry = vm::reload) { channels ->
+    BrowseScaffold(state, onSelectCategory = vm::select, onUnlock = vm::unlock, onRetry = vm::reload) { channels ->
         // Whichever channel the remote last rested on is shown in the pane on the right.
         var focusedChannel by remember(state.selected, state.query) { mutableStateOf<LiveChannel?>(null) }
         var channelText by remember { mutableStateOf(state.query) }
@@ -188,6 +190,7 @@ fun LiveTvScreen(
                                     channel = channel,
                                     favourite = channel.id in favourites,
                                     onFocused = { focusedChannel = channel },
+                                    onLongPress = { vm.toggleFavourite(channel) },
                                     onClick = { watch { vm.play(channels, index) } },
                                 )
                             }
@@ -216,13 +219,14 @@ private fun ChannelRow(
     channel: LiveChannel,
     favourite: Boolean,
     onFocused: () -> Unit,
+    onLongPress: () -> Unit,
     onClick: () -> Unit,
 ) {
     FocusableSurface(
         onClick = onClick,
         onFocused = onFocused,
         focusScale = 1.02f,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().longPressable(onLongPress),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
@@ -363,6 +367,7 @@ private fun ChannelPane(
             player = previewPlayer,
             channel = channel,
             item = previewItem,
+            enabled = LocalAppearance.current.livePreview,
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f),
@@ -393,7 +398,7 @@ private fun ChannelPane(
 private fun FavouriteButton(favourite: Boolean, onClick: () -> Unit) {
     FocusableSurface(
         onClick = onClick,
-        shape = RoundedCornerShape(50),
+        shape = rounded(50),
         idleColor = Palette.Surface,
         focusScale = 1.05f,
     ) {
@@ -419,7 +424,7 @@ private fun OnNowPanel(epg: List<Programme>?) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(rounded(12.dp))
             .background(Palette.Surface)
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(3.dp),
@@ -459,7 +464,7 @@ private fun OnNowPanel(epg: List<Programme>?) {
                             .padding(vertical = 3.dp)
                             .fillMaxWidth()
                             .height(4.dp)
-                            .clip(RoundedCornerShape(2.dp))
+                            .clip(rounded(2.dp))
                             .background(Palette.Line),
                     ) {
                         Box(

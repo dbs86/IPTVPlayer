@@ -17,6 +17,8 @@ data class AccountInfo(
 data class Category(
     val id: String,
     val name: String,
+    /** Locked behind the PIN and not opened yet. */
+    val locked: Boolean = false,
 )
 
 data class LiveChannel(
@@ -27,6 +29,8 @@ data class LiveChannel(
     val number: Int,
     /** Id this channel uses in the XMLTV guide, if the provider supplies one. */
     val epgId: String? = null,
+    /** Direct stream address (M3U playlists). Xtream channels build theirs from the id. */
+    val url: String? = null,
 )
 
 /** A TV programme. Times are epoch seconds. */
@@ -49,6 +53,7 @@ data class Movie(
     val categoryId: String,
     val rating: String?,
     val extension: String,
+    val url: String? = null,
 )
 
 data class Series(
@@ -66,6 +71,7 @@ data class Episode(
     val title: String,
     val extension: String,
     val plot: String?,
+    val url: String? = null,
 )
 
 data class SeriesDetail(
@@ -74,4 +80,22 @@ data class SeriesDetail(
     val plot: String?,
     val rating: String?,
     val seasons: Map<Int, List<Episode>>,
+    val backdrop: String? = null,
+    val cast: String? = null,
+    val genre: String? = null,
+    val year: String? = null,
+    val trailer: String? = null,
+)
+
+/** Extra film information from the provider (get_vod_info). Every field may be missing. */
+data class MovieDetail(
+    val backdrop: String? = null,
+    val plot: String? = null,
+    val cast: String? = null,
+    val director: String? = null,
+    val genre: String? = null,
+    val year: String? = null,
+    val duration: String? = null,
+    val rating: String? = null,
+    val trailer: String? = null,
 )

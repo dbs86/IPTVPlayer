@@ -18,9 +18,20 @@ data class ThemeColors(
     val muted: Color,
     val accent: Color,
     val onAccent: Color,
+    /** Gradient painted behind the whole app, top-left to bottom-right. Null = flat [ink]. */
+    val backdrop: List<Color>? = null,
+    /** A soft coloured glow in the top-right corner of the backdrop. */
+    val glow: Color? = null,
+    /** Panels are see-through so the backdrop shows through. */
+    val glass: Boolean = false,
 )
 
-data class ThemePreset(val id: String, val name: String, val colors: ThemeColors)
+data class ThemePreset(
+    val id: String,
+    val name: String,
+    val colors: ThemeColors,
+    val premium: Boolean = false,
+)
 
 private fun colors(
     ink: Long,
@@ -37,6 +48,45 @@ private fun colors(
     Color(ink), Color(surface), Color(raised), Color(selected), Color(line),
     Color(text), Color(soft), Color(muted), Color(accent), Color(onAccent),
 )
+
+/**
+ * Builds a premium theme from four choices; panels, lines and muted text are derived from the
+ * background and text colours so every theme stays coherent.
+ */
+private fun premium(
+    id: String,
+    name: String,
+    ink: Long,
+    text: Long,
+    accent: Long,
+    backdrop: List<Long>,
+    glow: Long?,
+    glass: Boolean,
+    surface: Long? = null,
+): ThemePreset {
+    val bg = Color(ink)
+    val fg = Color(text)
+    val acc = Color(accent)
+    return ThemePreset(
+        id, name,
+        ThemeColors(
+            ink = bg,
+            surface = surface?.let { Color(it) } ?: lerp(bg, fg, 0.07f),
+            raised = lerp(bg, fg, 0.17f),
+            selected = lerp(bg, fg, 0.10f),
+            line = lerp(bg, fg, 0.13f),
+            text = fg,
+            soft = lerp(fg, bg, 0.22f),
+            muted = lerp(fg, bg, 0.42f),
+            accent = acc,
+            onAccent = if (acc.luminance() > 0.5f) Color(0xFF07101F) else Color.White,
+            backdrop = backdrop.map { Color(it) },
+            glow = glow?.let { Color(it) },
+            glass = glass,
+        ),
+        premium = true,
+    )
+}
 
 /** Ready-made looks. The first one is the default and matches the design canvas. */
 object Themes {
@@ -75,7 +125,24 @@ object Themes {
         ),
     )
 
-    fun byId(id: String): ThemePreset = all.firstOrNull { it.id == id } ?: all.first()
+    val premiumList: List<ThemePreset> = listOf(
+        premium("obsidian", "Obsidian Gold", 0xFF0B0A08, 0xFFF6EFDC, 0xFFD4AF37, listOf(0xFF0B0A08, 0xFF1A140A), 0xFFD4AF37, false),
+        premium("noir_rose", "Noir Rose", 0xFF0D0709, 0xFFF7E9EE, 0xFFE0577B, listOf(0xFF0D0709, 0xFF210B15), 0xFFE0577B, false),
+        premium("aurora", "Aurora", 0xFF060B16, 0xFFEAF4FF, 0xFF5EEAD4, listOf(0xFF060B16, 0xFF0E1B3A, 0xFF1A0F3A), 0xFF7C3AED, true),
+        premium("nebula", "Nebula", 0xFF0A0614, 0xFFF4ECFF, 0xFFC084FC, listOf(0xFF0A0614, 0xFF1B1040, 0xFF2A0F45), 0xFFEC4899, true),
+        premium("emerald", "Emerald Noir", 0xFF050D0A, 0xFFE9F8F1, 0xFF34D399, listOf(0xFF050D0A, 0xFF0A2018), 0xFF10B981, false),
+        premium("sapphire", "Royal Sapphire", 0xFF050A1A, 0xFFE8EFFF, 0xFF60A5FA, listOf(0xFF050A1A, 0xFF0B1E4D), 0xFF3B82F6, true),
+        premium("carbon", "Carbon Red", 0xFF0A0A0B, 0xFFF4F4F5, 0xFFFF3B30, listOf(0xFF0A0A0B, 0xFF1C0A0C), 0xFFFF3B30, false),
+        premium("copper", "Copper", 0xFF0F0A07, 0xFFFBEFE6, 0xFFE08A52, listOf(0xFF0F0A07, 0xFF28130A), 0xFFE08A52, false),
+        premium("graphite", "Graphite Mist", 0xFF121316, 0xFFEEF0F6, 0xFFA3B4FF, listOf(0xFF121316, 0xFF1E2128, 0xFF14161A), null, true),
+        premium("sunset_glass", "Sunset Glass", 0xFF120912, 0xFFFFEFE8, 0xFFFF8A5C, listOf(0xFF120912, 0xFF3A1230, 0xFF5A1E2B), 0xFFFF6B6B, true),
+        premium("deep_ocean", "Deep Ocean", 0xFF031018, 0xFFE6F8FC, 0xFF22D3EE, listOf(0xFF031018, 0xFF06304A, 0xFF0A1E3A), 0xFF06B6D4, true),
+        premium("arctic", "Arctic", 0xFFEEF3F9, 0xFF0B1220, 0xFF0EA5E9, listOf(0xFFEEF3F9, 0xFFDCE8F5), 0xFF38BDF8, true, surface = 0xFFFFFFFF),
+        premium("champagne", "Champagne", 0xFFF6F0E6, 0xFF1F1A10, 0xFFB8860B, listOf(0xFFF6F0E6, 0xFFEADFCB), 0xFFD4AF37, false, surface = 0xFFFFFBF3),
+    )
+
+    fun byId(id: String): ThemePreset =
+        all.firstOrNull { it.id == id } ?: premiumList.firstOrNull { it.id == id } ?: all.first()
 }
 
 /**
@@ -106,10 +173,23 @@ fun Appearance.resolveColors(): ThemeColors {
     }
 
     val accentColor = accent?.let { Color(it) } ?: base.accent
+    // Picking your own background gives a flat look; the gradient belongs to the theme's own one.
+    val useBackdrop = gradient && bg == null
+    val glassOn = when (panelStyle) {
+        "glass" -> true
+        "solid" -> false
+        else -> base.glass
+    }
+    val panel = surface?.let { Color(it) } ?: derived.surface
     return derived.copy(
-        surface = surface?.let { Color(it) } ?: derived.surface,
+        surface = if (glassOn) panel.copy(alpha = 0.58f) else panel,
+        selected = if (glassOn) derived.selected.copy(alpha = 0.55f) else derived.selected,
+        raised = if (glassOn) derived.raised.copy(alpha = 0.92f) else derived.raised,
         accent = accentColor,
         onAccent = if (accentColor.luminance() > 0.5f) Color(0xFF07101F) else Color.White,
+        backdrop = if (useBackdrop) base.backdrop else null,
+        glow = if (useBackdrop) base.glow else null,
+        glass = glassOn,
     )
 }
 

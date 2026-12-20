@@ -1,5 +1,6 @@
 package com.david.iptvplayer.ui.appearance
 
+import com.david.iptvplayer.ui.theme.rounded
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -63,6 +64,8 @@ private val TextSwatches = listOf(
     0xFFFFFFFF, 0xFFF1F4FA, 0xFFFFF1EA, 0xFFE8F6FA, 0xFFEEF6F0, 0xFFC3CCDB, 0xFF10141C,
 )
 
+private val PanelStyles = listOf<Pair<String, String?>>("Theme's own" to null, "Solid" to "solid", "Glass" to "glass")
+private val CornerStyles = listOf("Sharp" to 0, "Rounded" to 1, "Soft" to 2)
 private val TextSizes = listOf("Small" to 0.85f, "Normal" to 1f, "Large" to 1.15f, "Larger" to 1.3f, "Huge" to 1.5f)
 private val NameLines = listOf("1 line" to 1, "2 lines" to 2, "3 lines" to 3)
 private val ListWidths = listOf("Narrow" to 300, "Normal" to 340, "Wide" to 380, "Widest" to 420)
@@ -85,22 +88,48 @@ fun AppearanceScreen(vm: AppearanceViewModel = hiltViewModel()) {
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             item {
-                Section("Theme", "Picking a theme clears your individual colour choices.") {
-                    OptionRow(
-                        options = Themes.all,
-                        label = { it.name },
-                        isSelected = { current.themeId == it.id },
-                    ) { preset ->
+                Section("Premium looks", "Gradients, glow and glass. Picking a theme clears your individual colour choices.") {
+                    ThemeCards(Themes.premiumList, current.themeId) { preset ->
                         vm.update {
-                            it.copy(
-                                themeId = preset.id,
-                                accent = null,
-                                background = null,
-                                surface = null,
-                                text = null,
-                            )
+                            it.copy(themeId = preset.id, accent = null, background = null, surface = null, text = null)
                         }
                     }
+                }
+            }
+            item {
+                Section("Classic themes") {
+                    ThemeCards(Themes.all, current.themeId) { preset ->
+                        vm.update {
+                            it.copy(themeId = preset.id, accent = null, background = null, surface = null, text = null)
+                        }
+                    }
+                }
+            }
+            item {
+                Section("Panel style", "Glass lets the background show through the panels.") {
+                    OptionRow(
+                        options = PanelStyles,
+                        label = { it.first },
+                        isSelected = { current.panelStyle == it.second },
+                    ) { style -> vm.update { it.copy(panelStyle = style.second) } }
+                }
+            }
+            item {
+                Section("Corners") {
+                    OptionRow(
+                        options = CornerStyles,
+                        label = { it.first },
+                        isSelected = { current.corners == it.second },
+                    ) { style -> vm.update { it.copy(corners = style.second) } }
+                }
+            }
+            item {
+                Section("Gradient background", "Turn off for a plain flat background. Picking your own background colour also does this.") {
+                    OptionRow(
+                        options = listOf("On" to true, "Off" to false),
+                        label = { it.first },
+                        isSelected = { current.gradient == it.second },
+                    ) { choice -> vm.update { it.copy(gradient = choice.second) } }
                 }
             }
             item {
@@ -139,6 +168,15 @@ fun AppearanceScreen(vm: AppearanceViewModel = hiltViewModel()) {
                         label = { it.first },
                         isSelected = { abs(current.textScale - it.second) < 0.01f },
                     ) { size -> vm.update { it.copy(textScale = size.second) } }
+                }
+            }
+            item {
+                Section("Live TV preview", "The small moving picture in the Live TV pane. Turn it off if another device on your line gets kicked off.") {
+                    OptionRow(
+                        options = listOf("On" to true, "Off" to false),
+                        label = { it.first },
+                        isSelected = { current.livePreview == it.second },
+                    ) { choice -> vm.update { it.copy(livePreview = choice.second) } }
                 }
             }
             item {
@@ -217,6 +255,94 @@ private fun <T> OptionRow(
     }
 }
 
+/** A row of theme previews: a mini screen showing the backdrop, a panel and the accent colour. */
+@Composable
+private fun ThemeCards(presets: List<com.david.iptvplayer.ui.theme.ThemePreset>, selectedId: String, onPick: (com.david.iptvplayer.ui.theme.ThemePreset) -> Unit) {
+    LazyRow(
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+    ) {
+        items(presets) { preset ->
+            val c = preset.colors
+            val selected = preset.id == selectedId
+            FocusableSurface(
+                onClick = { onPick(preset) },
+                shape = rounded(14.dp),
+                focusScale = 1.06f,
+            ) {
+                Column(Modifier.padding(6.dp).width(138.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(78.dp)
+                            .clip(rounded(10.dp))
+                            .background(
+                                if (c.backdrop != null && c.backdrop.size >= 2) {
+                                    androidx.compose.ui.graphics.Brush.linearGradient(c.backdrop)
+                                } else {
+                                    androidx.compose.ui.graphics.SolidColor(c.ink)
+                                },
+                            )
+                            .border(
+                                width = if (selected) 3.dp else 1.dp,
+                                color = if (selected) c.accent else Palette.Line,
+                                shape = rounded(10.dp),
+                            ),
+                    ) {
+                        if (c.glow != null) {
+                            Box(
+                                Modifier
+                                    .align(Alignment.TopEnd)
+                                    .size(46.dp)
+                                    .background(
+                                        androidx.compose.ui.graphics.Brush.radialGradient(
+                                            listOf(c.glow.copy(alpha = 0.45f), Color.Transparent),
+                                        ),
+                                    ),
+                            )
+                        }
+                        Box(
+                            Modifier
+                                .align(Alignment.CenterStart)
+                                .padding(start = 8.dp)
+                                .width(52.dp)
+                                .height(52.dp)
+                                .clip(rounded(8.dp))
+                                .background(if (c.glass) c.surface.copy(alpha = 0.55f) else c.surface),
+                        )
+                        Box(
+                            Modifier
+                                .align(Alignment.CenterEnd)
+                                .padding(end = 10.dp)
+                                .width(46.dp)
+                                .height(8.dp)
+                                .clip(rounded(50))
+                                .background(c.accent),
+                        )
+                        Box(
+                            Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(end = 10.dp, bottom = 12.dp)
+                                .width(30.dp)
+                                .height(5.dp)
+                                .clip(rounded(50))
+                                .background(c.muted),
+                        )
+                    }
+                    Text(
+                        text = (if (selected) "✓ " else "") + preset.name,
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
 /** "Theme" clears the override; each circle sets one. */
 @Composable
 private fun SwatchRow(colors: List<Long>, current: Int?, onPick: (Int?) -> Unit) {
@@ -259,7 +385,7 @@ private fun SamplePanel(modifier: Modifier = Modifier) {
     val lines = LocalAppearance.current.nameLines
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
+            .clip(rounded(16.dp))
             .background(Palette.Surface)
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -272,7 +398,7 @@ private fun SamplePanel(modifier: Modifier = Modifier) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
+                .clip(rounded(12.dp))
                 .background(Palette.Selected)
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(3.dp),
@@ -291,7 +417,7 @@ private fun SamplePanel(modifier: Modifier = Modifier) {
                     .padding(vertical = 3.dp)
                     .fillMaxWidth()
                     .height(4.dp)
-                    .clip(RoundedCornerShape(2.dp))
+                    .clip(rounded(2.dp))
                     .background(Palette.Line),
             ) {
                 Box(
@@ -323,7 +449,7 @@ private fun SampleChannel(number: String, name: String, favourite: Boolean, high
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(rounded(10.dp))
             .background(if (highlighted) Palette.Raised else Color.Transparent)
             .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -349,7 +475,7 @@ private fun StaticPill(text: String, selected: Boolean) {
     Text(
         text = text,
         modifier = Modifier
-            .clip(RoundedCornerShape(50))
+            .clip(rounded(50))
             .background(if (selected) Palette.Text else Palette.Raised)
             .padding(horizontal = 12.dp, vertical = 6.dp),
         fontSize = 12.sp,

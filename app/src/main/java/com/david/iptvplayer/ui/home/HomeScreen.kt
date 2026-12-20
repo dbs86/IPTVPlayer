@@ -1,5 +1,6 @@
 package com.david.iptvplayer.ui.home
 
+import com.david.iptvplayer.ui.theme.rounded
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -38,19 +39,22 @@ import com.david.iptvplayer.ui.browse.LiveTvScreen
 import com.david.iptvplayer.ui.browse.MoviesScreen
 import com.david.iptvplayer.ui.browse.SeriesScreen
 import com.david.iptvplayer.ui.common.FocusableSurface
+import com.david.iptvplayer.ui.guide.GuideScreen
 import com.david.iptvplayer.ui.theme.Palette
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val TABS = listOf("Live TV", "Movies", "TV Shows", "Appearance", "Account")
+private val TABS = listOf("Live TV", "Guide", "Movies", "TV Shows", "Appearance", "Account")
 
 @Composable
 fun HomeScreen(
     onPlay: () -> Unit,
     onOpenSeries: (Int) -> Unit,
+    onOpenMovie: (Int) -> Unit,
     onLogout: () -> Unit,
+    onOpenCategories: () -> Unit,
 ) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val tabFocus = remember { List(TABS.size) { FocusRequester() } }
@@ -79,7 +83,7 @@ fun HomeScreen(
                 FocusableSurface(
                     onClick = { tab = index },
                     onFocused = { tab = index },
-                    shape = RoundedCornerShape(10.dp),
+                    shape = rounded(10.dp),
                     focusScale = 1.04f,
                     modifier = Modifier.focusRequester(tabFocus[index]),
                 ) {
@@ -98,7 +102,7 @@ fun HomeScreen(
                             Modifier
                                 .height(3.dp)
                                 .width(28.dp)
-                                .clip(RoundedCornerShape(2.dp))
+                                .clip(rounded(2.dp))
                                 .background(if (tab == index) Palette.Accent else Color.Transparent),
                         )
                     }
@@ -111,10 +115,11 @@ fun HomeScreen(
 
         when (tab) {
             0 -> LiveTvScreen(onPlay = onPlay)
-            1 -> MoviesScreen(onPlay = onPlay)
-            2 -> SeriesScreen(onOpenSeries = onOpenSeries)
-            3 -> AppearanceScreen()
-            else -> AccountScreen(onLogout = onLogout)
+            1 -> GuideScreen(onPlay = onPlay)
+            2 -> MoviesScreen(onOpenMovie = onOpenMovie)
+            3 -> SeriesScreen(onOpenSeries = onOpenSeries)
+            4 -> AppearanceScreen()
+            else -> AccountScreen(onLogout = onLogout, onOpenCategories = onOpenCategories)
         }
     }
 }
@@ -124,7 +129,7 @@ private fun LogoMark() {
     Box(
         modifier = Modifier
             .size(28.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .clip(rounded(8.dp))
             .background(Palette.Accent),
     ) {
         Canvas(Modifier.fillMaxSize().padding(7.dp)) {

@@ -14,11 +14,29 @@ android {
         applicationId = "com.david.iptvplayer"
         minSdk = 23
         targetSdk = 34
-        versionCode = 4
-        versionName = "0.4.0"
+        versionCode = 7
+        versionName = "0.6.0"
+    }
+
+    // A fixed signing key, supplied by the GitHub build through secrets. With it every build is
+    // signed the same way, so new versions install over the old one without uninstalling.
+    // Without the secrets (e.g. a local build) it falls back to the normal debug key.
+    val keystorePath: String? = System.getenv("KEYSTORE_FILE")
+    if (!keystorePath.isNullOrBlank() && file(keystorePath).exists()) {
+        signingConfigs {
+            create("fixed") {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("KEY_ALIAS")
+                keyPassword = System.getenv("KEY_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
+        debug {
+            signingConfigs.findByName("fixed")?.let { signingConfig = it }
+        }
         release {
             isMinifyEnabled = false
         }
