@@ -1,0 +1,184 @@
+package com.david.iptvplayer.ui
+
+import androidx.annotation.OptIn
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.*
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.*
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.ui.PlayerView
+import com.david.iptvplayer.R
+import com.david.iptvplayer.data.USER_AGENT
+import com.david.iptvplayer.data.model.*
+import com.david.iptvplayer.ui.theme.LocalAppearance
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import java.util.Locale
+
+@Composable
+fun LiveScreen(state:IptvUiState,vm:IptvViewModel,onPlay:(Playback)->Unit,onGuide:()->Unit) {
+    val c=state.session!!.credentials
+    val cat=state.catalogue
+    val settings=state.settings
+    val appearance=LocalAppearance.current
+    val now=rememberNow()
+    val all=remember(cat.liveChannels,settings.hidden) { cat.liveChannels.filter { "live:${it.categoryId}" !in settings.hidden } }
+    var category by rememberSaveable { mutableStateOf("all") }
+    var query by rememberSaveable { mutableStateOf("") }
+    var programmeQuery by rememberSaveable { mutableStateOf("") }
+    var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
+    val fav=remember { FocusRequester() }
+    val firstResult=remember { FocusRequester() }
+    val counts=remember(all) { all.groupingBy { it.categoryId }.eachCount() }
+    val filtered=remember(all,category,query,settings) {
+        val base=when(category) {
+            "all"->all
+            "fav"->all.filter { "live:${it.id}" in settings.favourites }
+            "recent"->settings.recents.mapNotNull { key->all.firstOrNull { "live:${it.id}"==key } }
+            else->all.filter { it.categoryId==category }
+        }
+        if(query.isBlank())base else base.filter { it.name.contains(query,true) || it.number.toString()==query }
+    }
+    val hits=remember(all,state.guide,programmeQuery,now) {
+        if(programmeQuery.isBlank()) emptyList() else all.flatMap { ch ->
+            state.guide[ch.epgId.lowercase(Locale.ROOT)].orEmpty().filter { it.end>now && it.title.contains(programmeQuery,true) }.map { ProgrammeHit(ch,it) }
+        }.sortedBy { it.programme.start }.take(1500)
+    }
+    val searching=programmeQuery.isNotBlank()
+    val selected=if(searching) hits.firstOrNull { it.channel.id==selectedId }?.channel ?: hits.firstOrNull()?.channel else filtered.firstOrNull { it.id==selectedId } ?: filtered.firstOrNull()
+    var short by remember(selected?.id) { mutableStateOf<List<Programme>>(emptyList()) }
+    LaunchedEffect(selected?.id) {
+        delay(450)
+        selected?.let { ch -> short=try { vm.repository.shortEpg(c,ch.id) } catch(e:CancellationException) { throw e } catch(_:Exception) { emptyList() } }
+    }
+    LaunchedEffect(cat.liveChannels.size) { vm.startGuide() }
+    fun play(ch:LiveChannel,playlist:List<LiveChannel>) {
+        val items=playlist.map { vm.repository.live(c,it) }
+        val index=playlist.indexOfFirst { it.id==ch.id }.coerceAtLeast(0)
+        if(items.isNotEmpty()) onPlay(Playback(items,index,true))
+    }
+    Row(Modifier.fillMaxSize(),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+        LazyColumn(Modifier.width(142.dp).fillMaxHeight(),verticalArrangement=Arrangement.spacedBy(5.dp),contentPadding=PaddingValues(3.dp)) {
+            item { Pill("TV Guide",modifier=Modifier.fillMaxWidth(),onClick=onGuide) }
+            val categories=listOf(Category("all","All"),Category("fav","Favourites"),Category("recent","Recently watched"))+cat.liveCategories.filter { (counts[it.id] ?:0)>0 }
+            items(categories.distinctBy { it.id },key={it.id}) { entry ->
+                val count=when(entry.id) {"all"->all.size;"fav"->all.count { "live:${it.id}" in settings.favourites };"recent"->all.count { "live:${it.id}" in settings.recents };else->counts[entry.id] ?:0}
+                TvTile(Modifier.fillMaxWidth(),category==entry.id,onFocus={category=entry.id;query="";programmeQuery=""},onClick={category=entry.id;query="";programmeQuery=""}) {
+                    Column(Modifier.padding(9.dp)) { Text(entry.name,maxLines=2,fontSize=13.sp,fontWeight=FontWeight.Medium);Text("$count",fontSize=10.sp,color=MaterialTheme.colorScheme.onSurfaceVariant) }
+                }
+            }
+        }
+        Column(Modifier.width(appearance.width.dp.coerceAtMost(420.dp)).fillMaxHeight(),verticalArrangement=Arrangement.spacedBy(5.dp)) {
+            SearchBox("Search channels",query,{query=it;programmeQuery=""},Modifier.fillMaxWidth(),{runCatching { firstResult.requestFocus() }})
+            SearchBox("Search programmes",programmeQuery,{programmeQuery=it;query=""},Modifier.fillMaxWidth(),{runCatching { firstResult.requestFocus() }})
+            if(searching && hits.isEmpty()) EmptyPanel(if(state.guideLoading || !state.guideReady) "Loading the TV guide…" else if(state.guide.isEmpty()) "Provider has no TV guide." else "No matching programmes.")
+            else if(!searching && filtered.isEmpty()) EmptyPanel(if(state.loading) "Loading channels…" else "No channels in this list.")
+            else LazyColumn(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(5.dp),contentPadding=PaddingValues(4.dp)) {
+                if(searching) itemsIndexed(hits,key={i,h->"${h.channel.id}:${h.programme.start}:$i"}) { i,hit ->
+                    TvTile(Modifier.fillMaxWidth().then(if(i==0) Modifier.focusRequester(firstResult) else Modifier).focusProperties { right=fav },
+                        selected?.id==hit.channel.id,onFocus={selectedId=hit.channel.id},onClick={play(hit.channel,all)}) {
+                        Column(Modifier.padding(10.dp)) { Text(hit.programme.title,maxLines=appearance.lines,overflow=TextOverflow.Ellipsis,fontWeight=FontWeight.SemiBold,fontSize=14.sp)
+                            Text("${clockTime(hit.programme.start)} · ${hit.channel.name}",color=MaterialTheme.colorScheme.onSurfaceVariant,fontSize=12.sp,maxLines=appearance.lines,overflow=TextOverflow.Ellipsis) }
+                    }
+                } else itemsIndexed(filtered,key={_,ch->ch.id}) { i,ch ->
+                    TvTile(Modifier.fillMaxWidth().then(if(i==0) Modifier.focusRequester(firstResult) else Modifier).focusProperties { right=fav },
+                        selected?.id==ch.id,onFocus={selectedId=ch.id},onClick={play(ch,filtered)}) {
+                        Row(Modifier.padding(8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                            Text(if(ch.number>0) ch.number.toString() else "–",Modifier.width(32.dp),fontSize=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                            Artwork(ch.icon,ch.name,Modifier.size(43.dp).clip(RoundedCornerShape(7.dp)),true)
+                            Text(ch.name,Modifier.weight(1f),fontSize=13.sp,maxLines=appearance.lines,overflow=TextOverflow.Ellipsis)
+                            if("live:${ch.id}" in settings.favourites) Text("★",color=Color(0xFFE7BC65))
+                        }
+                    }
+                }
+            }
+        }
+        Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(9.dp)) {
+            if(selected!=null) {
+                val ch=selected
+                val item=vm.repository.live(c,ch)
+                if(appearance.preview) Preview(item,Modifier.fillMaxWidth().aspectRatio(16f/9f)) else Artwork(ch.icon,ch.name,Modifier.fillMaxWidth().aspectRatio(16f/9f).clip(RoundedCornerShape(10.dp)),true)
+                Text(ch.name,fontSize=21.sp,fontWeight=FontWeight.Bold)
+                Text(if(ch.number>0) "Channel ${ch.number}" else "Live TV",color=MaterialTheme.colorScheme.onSurfaceVariant,fontSize=12.sp)
+                Pill(if("live:${ch.id}" in settings.favourites) "★  Remove favourite" else "☆  Add to favourites",modifier=Modifier.focusRequester(fav),onClick={vm.favourite("live:${ch.id}")})
+                val programmes=short.ifEmpty { state.guide[ch.epgId.lowercase(Locale.ROOT)].orEmpty() }
+                val current=programmes.firstOrNull { it.start<=now && it.end>now }
+                val next=programmes.firstOrNull { it.start>now }
+                ProgrammeCard("ON NOW",current,now)
+                ProgrammeCard("NEXT",next,now)
+            } else EmptyPanel("Select a channel")
+        }
+    }
+}
+@Composable
+private fun ProgrammeCard(label:String,p:Programme?,now:Long) {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surface).padding(11.dp),verticalArrangement=Arrangement.spacedBy(5.dp)) {
+        Text(label,color=MaterialTheme.colorScheme.primary,fontWeight=FontWeight.Bold,fontSize=11.sp)
+        Text(p?.title ?: "No programme information",fontSize=14.sp,fontWeight=FontWeight.SemiBold)
+        if(p!=null) {
+            Text("${clockTime(p.start)} – ${clockTime(p.end)}",fontSize=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            if(p.start<=now && now<p.end) LinearProgressIndicator(progress={((now-p.start).toFloat()/(p.end-p.start)).coerceIn(0f,1f)},modifier=Modifier.fillMaxWidth())
+        }
+    }
+}
+
+@OptIn(UnstableApi::class)
+@Composable
+private fun Preview(item:PlayItem,modifier:Modifier) {
+    val context=LocalContext.current
+    var player by remember(item.id) { mutableStateOf<ExoPlayer?>(null) }
+    var frame by remember(item.id) { mutableStateOf(false) }
+    LaunchedEffect(item.id) {
+        delay(900)
+        val p=ExoPlayer.Builder(context).setMediaSourceFactory(DefaultMediaSourceFactory(DefaultHttpDataSource.Factory().setUserAgent(USER_AGENT))).build()
+        player=p
+        var fallback=false
+        p.volume=0f
+        p.trackSelectionParameters=p.trackSelectionParameters.buildUpon().setMaxVideoSize(640,360).setMaxVideoBitrate(800000).build()
+        p.addListener(object:Player.Listener {
+            override fun onRenderedFirstFrame() { frame=true }
+            override fun onPlayerError(error:PlaybackException) {
+                if(!fallback && item.fallback!=null) { fallback=true;p.setMediaItem(MediaItem.fromUri(item.fallback));p.prepare();p.play() }
+                else { frame=false;p.stop() }
+            }
+        })
+        p.setMediaItem(MediaItem.fromUri(item.url));p.prepare();p.play()
+        try { kotlinx.coroutines.awaitCancellation() } finally { p.release();player=null }
+    }
+    DisposableEffect(player) {
+        val owner=context as? LifecycleOwner
+        val p=player
+        val watcher=LifecycleEventObserver { _,event->
+            if(event==Lifecycle.Event.ON_STOP) { p?.stop();frame=false }
+            if(event==Lifecycle.Event.ON_START && p!=null) { p.prepare();p.play() }
+        }
+        owner?.lifecycle?.addObserver(watcher)
+        onDispose { owner?.lifecycle?.removeObserver(watcher) }
+    }
+    Box(modifier.clip(RoundedCornerShape(10.dp)).background(Color.Black)) {
+        val p=player
+        if(p!=null) AndroidView(factory={ctx-> (android.view.LayoutInflater.from(ctx).inflate(R.layout.preview_player,null) as PlayerView).apply { useController=false;this.player=p;isFocusable=false;descendantFocusability=android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS } },update={it.player=p},modifier=Modifier.fillMaxSize())
+        if(!frame) Artwork(item.artwork,item.title,Modifier.fillMaxSize(),true)
+    }
+}
