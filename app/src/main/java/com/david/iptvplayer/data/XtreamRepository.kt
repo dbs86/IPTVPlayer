@@ -25,7 +25,7 @@ import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
-const val USER_AGENT = "IPTVPlayer/0.3.0 (Android TV)"
+const val USER_AGENT = "IPTVPlayer/0.4.0 (Android TV)"
 private fun JsonElement?.obj() = this as? JsonObject
 private fun JsonElement?.text(): String = (this as? JsonPrimitive)?.contentOrNull.orEmpty()
 private fun JsonElement?.int(): Int = text().toDoubleOrNull()?.toInt() ?: 0
@@ -112,12 +112,13 @@ class XtreamRepository @Inject constructor(@ApplicationContext private val conte
         if (!File(dir,"get_live_streams.json").exists() && !File(dir,"get_vod_streams.json").exists() && !File(dir,"get_series.json").exists()) return@withContext null
         parseCatalogue { action -> runCatching { json.parseToJsonElement(File(dir,"$action.json").readText()) }.getOrNull() }
     }
-    suspend fun refreshCatalogue(c: XtreamCredentials, onUpdate: suspend (Catalogue) -> Unit): String? = withContext(Dispatchers.IO) {
+    suspend fun refreshCatalogue(c: XtreamCredentials, initial: Catalogue, onUpdate: suspend (Catalogue) -> Unit): String? = withContext(Dispatchers.IO) {
         val dir=cacheDir(c)
-        val data=mutableMapOf<String,JsonElement>()
+        var current=initial
         var failures=0
         val groups=listOf(listOf("get_live_categories","get_live_streams"),listOf("get_vod_categories","get_vod_streams"),listOf("get_series_categories","get_series"))
         for (group in groups) {
+            val data=mutableMapOf<String,JsonElement>()
             for (action in group) {
                 try {
                     val item=fetch(api(c,action))
@@ -129,7 +130,16 @@ class XtreamRepository @Inject constructor(@ApplicationContext private val conte
                 } catch (e: CancellationException) { throw e } catch (_: Exception) { failures++ }
                 currentCoroutineContext().ensureActive()
             }
-            onUpdate(parseCatalogue { data[it] ?: runCatching { json.parseToJsonElement(File(dir,"$it.json").readText()) }.getOrNull() })
+            val part=parseCatalogue { data[it] }
+            current=current.copy(
+                liveCategories=if("get_live_categories" in data) part.liveCategories else current.liveCategories,
+                liveChannels=if("get_live_streams" in data) part.liveChannels else current.liveChannels,
+                movieCategories=if("get_vod_categories" in data) part.movieCategories else current.movieCategories,
+                movies=if("get_vod_streams" in data) part.movies else current.movies,
+                seriesCategories=if("get_series_categories" in data) part.seriesCategories else current.seriesCategories,
+                series=if("get_series" in data) part.series else current.series
+            )
+            onUpdate(current)
         }
         if (failures > 0) "Some provider lists could not refresh. Saved content is shown where available." else null
     }
@@ -159,6 +169,11 @@ class XtreamRepository @Inject constructor(@ApplicationContext private val conte
     private fun stream(c:XtreamCredentials,kind:String,id:String,ext:String): String =
         c.server.toHttpUrl().newBuilder().addPathSegment(kind).addPathSegment(c.username).addPathSegment(c.password)
             .addPathSegment("$id.${ext.trimStart('.')}").build().toString()
+    // Resolve only the channel being played. Numeric tuning also avoids URL construction.
+    fun livePlayback(c:XtreamCredentials,channels:List<LiveChannel>,index:Int):Playback {
+        val lazyItems=ChannelQueue(channels) { live(c,it) }
+        return Playback(lazyItems,index,true,channels)
+    }
     fun live(c:XtreamCredentials,ch:LiveChannel)=PlayItem("live:${ch.id}",ch.name,stream(c,"live",ch.id,"m3u8"),ch.icon,stream(c,"live",ch.id,"ts"),ch.number)
     fun movie(c:XtreamCredentials,m:Movie)=PlayItem("movie:${m.id}",m.name,stream(c,"movie",m.id,m.extension),m.poster)
     fun episode(c:XtreamCredentials,s:Series,e:Episode)=PlayItem("episode:${e.id}","${s.name} · S${e.season} E${e.number} · ${e.title}",stream(c,"series",e.id,e.extension),s.poster,seriesId=s.id)

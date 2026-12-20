@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -21,6 +23,8 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import com.david.iptvplayer.data.model.*
 import com.david.iptvplayer.ui.theme.IptvTheme
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.text.DateFormat
 import java.util.Date
 
@@ -48,6 +52,7 @@ private fun HomeScreen(state:IptvUiState,vm:IptvViewModel) {
     var series by remember { mutableStateOf<Series?>(null) }
     var guide by remember { mutableStateOf(false) }
     var browseLive by rememberSaveable { mutableStateOf(false) }
+    var liveStart by rememberSaveable { mutableStateOf("all") }
     var resume by remember { mutableStateOf<ResumeEntry?>(null) }
     var resumeError by remember { mutableStateOf<String?>(null) }
     val tabFocus=remember { HomeTab.entries.associateWith { FocusRequester() } }
@@ -77,13 +82,20 @@ private fun HomeScreen(state:IptvUiState,vm:IptvViewModel) {
         return
     }
     BackHandler(enabled=browseLive && tab==HomeTab.LIVE && !guide && movie==null && series==null) { browseLive=false }
-    val now=rememberNow()
+
     val requestTab=movie==null && series==null && !guide
     LaunchedEffect(requestTab) { if(requestTab) runCatching { tabFocus.getValue(tab).requestFocus() } }
     Column(Modifier.fillMaxSize().padding(horizontal=22.dp,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(9.dp)) {
         Row(Modifier.fillMaxWidth().height(49.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            Box(Modifier.size(34.dp).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.primary),contentAlignment=Alignment.Center) {
-                Text("▶",color=MaterialTheme.colorScheme.onPrimary,fontSize=23.sp,fontWeight=FontWeight.Black)
+            val accent=MaterialTheme.colorScheme.primary
+            Canvas(Modifier.size(32.dp)) {
+                val triangle=androidx.compose.ui.graphics.Path().apply {
+                    moveTo(size.width*.18f,size.height*.1f)
+                    lineTo(size.width*.91f,size.height*.5f)
+                    lineTo(size.width*.18f,size.height*.9f)
+                    close()
+                }
+                drawPath(triangle,accent,style=androidx.compose.ui.graphics.drawscope.Stroke(width=5.dp.toPx(),join=androidx.compose.ui.graphics.StrokeJoin.Round))
             }
             Text("IPTV",fontSize=23.sp,fontWeight=FontWeight.Black)
             Spacer(Modifier.width(12.dp))
@@ -93,12 +105,16 @@ private fun HomeScreen(state:IptvUiState,vm:IptvViewModel) {
                     focused=it.isFocused
                     if(focused && tab!=t) { tab=t;closeDetails() }
                 }.focusable().padding(horizontal=4.dp,vertical=3.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(6.dp)) {
-                    Text(t.label,fontSize=13.sp,fontWeight=if(tab==t)FontWeight.Bold else FontWeight.Medium,color=if(tab==t || focused)MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,maxLines=1)
+                    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+                        if(t==HomeTab.ACCOUNT || t==HomeTab.APPEARANCE)
+                            Icon(if(t==HomeTab.ACCOUNT) Icons.Default.Person else Icons.Default.Settings,null,Modifier.size(16.dp))
+                        Text(t.label,fontSize=13.sp,fontWeight=if(tab==t)FontWeight.Bold else FontWeight.Medium,color=if(tab==t || focused)MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,maxLines=1)
+                    }
                     Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(3.dp)).background(if(tab==t)MaterialTheme.colorScheme.primary else Color.Transparent))
                 }
             }
             Spacer(Modifier.width(9.dp))
-            Text(clockTime(now),fontSize=17.sp,fontWeight=FontWeight.Bold)
+            DashboardClock()
         }
         if(state.catalogueError!=null) Text(state.catalogueError!!,fontSize=11.sp,color=MaterialTheme.colorScheme.error)
         if(state.loading) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
@@ -108,7 +124,7 @@ private fun HomeScreen(state:IptvUiState,vm:IptvViewModel) {
                 movie!=null->MovieDetail(movie!!,state,vm,{playback=Playback(listOf(vm.repository.movie(c,movie!!)),0,false)},{movie=null})
                 series!=null->SeriesScreen(series!!,state,vm,play,{series=null})
                 else->when(tab) {
-                    HomeTab.LIVE->if(browseLive) holder.SaveableStateProvider("live") { LiveScreen(state,vm,play,{guide=true}) } else LiveDashboard(state,vm,{browseLive=true},{guide=true},{openResume(it)},{tabFocus.getValue(HomeTab.MOVIES).requestFocus()},{tabFocus.getValue(HomeTab.SHOWS).requestFocus()},play)
+                    HomeTab.LIVE->if(browseLive) holder.SaveableStateProvider("live-$liveStart") { LiveScreen(state,vm,play,{guide=true},liveStart) } else LiveDashboard(state,vm,{ section -> liveStart=section;browseLive=true },{guide=true},{openResume(it)},{tabFocus.getValue(HomeTab.MOVIES).requestFocus()},{tabFocus.getValue(HomeTab.SHOWS).requestFocus()},play)
                     HomeTab.MOVIES->holder.SaveableStateProvider("movies") { LibraryScreen(state,vm,false,{movie=it},{series=it},{openResume(it)}) }
                     HomeTab.SHOWS->holder.SaveableStateProvider("shows") { LibraryScreen(state,vm,true,{movie=it},{series=it},{openResume(it)}) }
                     HomeTab.APPEARANCE->AppearanceScreen(state.settings.appearance,vm::appearance)
@@ -121,50 +137,54 @@ private fun HomeScreen(state:IptvUiState,vm:IptvViewModel) {
     if(resumeError!=null) AlertDialog(onDismissRequest={resumeError=null},title={Text(resumeError!!)},confirmButton={Pill("OK",onClick={resumeError=null})})
 }
 @Composable
-private fun LiveDashboard(state:IptvUiState,vm:IptvViewModel,browse:()->Unit,guide:()->Unit,resume:(ResumeEntry)->Unit,movies:()->Unit,shows:()->Unit,play:(Playback)->Unit) {
+private fun LiveDashboard(state:IptvUiState,vm:IptvViewModel,browse:(String)->Unit,guide:()->Unit,resume:(ResumeEntry)->Unit,movies:()->Unit,shows:()->Unit,play:(Playback)->Unit) {
     val cat=state.catalogue
     val settings=state.settings
-    val channels=cat.liveChannels.filter { "live:${it.categoryId}" !in settings.hidden }
+    val channels=remember(cat.liveChannels,settings.hidden) { cat.liveChannels.filter { "live:${it.categoryId}" !in settings.hidden } }
     val c=state.session!!.credentials
-    val featured=channels.firstOrNull { it.icon.isNotBlank() }
-    LazyColumn(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(4.dp)) {
-        item {
-            Hero("Live TV",featured?.icon.orEmpty(),"Your favourite channels, live.  •  ${channels.size} channels","","Browse channels",browse)
+    val lookup=remember(channels) { channels.associateBy { "live:${it.id}" } }
+    val recent=remember(lookup,settings.recents) { settings.recents.mapNotNull(lookup::get) }
+    val favourite=remember(lookup,settings.favourites) { settings.favourites.mapNotNull(lookup::get) }
+    val entries by produceState<List<ResumeEntry>>(emptyList(),cat,settings.hidden,settings.resume) {
+        value=withContext(Dispatchers.Default) {
+        val wanted=settings.resume.mapTo(hashSetOf()) { if(it.seriesId.isEmpty()) it.id else "series:"+it.seriesId }
+        val available=hashSetOf<String>()
+        if(wanted.isNotEmpty()) {
+            for(m in cat.movies) if("movie:"+m.id in wanted && "movie:"+m.categoryId !in settings.hidden) available.add("movie:"+m.id)
+            for(m in cat.series) if("series:"+m.id in wanted && "series:"+m.categoryId !in settings.hidden) available.add("series:"+m.id)
         }
-        val entries=settings.resume.filter { r->if(r.seriesId.isNotBlank())cat.series.any { it.id==r.seriesId && "series:${it.categoryId}" !in settings.hidden } else cat.movies.any { "movie:${it.id}"==r.id && "movie:${it.categoryId}" !in settings.hidden } }
+        settings.resume.filter { (if(it.seriesId.isEmpty()) it.id else "series:"+it.seriesId) in available }
+        }
+    }
+    LazyColumn(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(7.dp),contentPadding=PaddingValues(4.dp)) {
+        item { StadiumHero { browse("all") } }
         if(entries.isNotEmpty()) item {
-            Column(verticalArrangement=Arrangement.spacedBy(6.dp)) {
+            Column {
                 Text("Continue Watching",fontSize=19.sp,fontWeight=FontWeight.Bold)
                 LazyRow(horizontalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(4.dp)) {
-                    items(entries,key={it.id}) { r->
-                        TvTile(Modifier.width(200.dp).height(100.dp),onClick={resume(r)}) {
-                            Column(Modifier.fillMaxSize()) { Artwork(r.artwork,r.title,Modifier.weight(1f).fillMaxWidth());Text(r.title,Modifier.padding(6.dp),maxLines=1,fontSize=12.sp)
-                                if(r.duration>0) LinearProgressIndicator(progress={(r.position.toFloat()/r.duration).coerceIn(0f,1f)},modifier=Modifier.fillMaxWidth()) }
-                        }
-                    }
+                    items(entries,key={it.id}) { r -> ContinueCard(r) { resume(r) } }
                 }
             }
         }
         item {
-            Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                Text("Categories",fontSize=19.sp,fontWeight=FontWeight.Bold)
-                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                    listOf(Triple("▣  Channels",channels.size,browse),Triple("▤  TV Guide",state.guide.size,guide),Triple("▶  Movies",cat.movies.size,movies),Triple("▣  TV Shows",cat.series.size,shows)).forEach { (title,count,action)->
-                        TvTile(Modifier.weight(1f).height(68.dp),onClick=action) {
-                            Column(Modifier.padding(10.dp)) { Text(title,fontSize=14.sp,fontWeight=FontWeight.Bold);Text("$count",color=MaterialTheme.colorScheme.onSurfaceVariant,fontSize=12.sp) }
-                        }
-                    }
+            Column(verticalArrangement=Arrangement.spacedBy(7.dp)) {
+                Text("Categories",fontSize=17.sp,fontWeight=FontWeight.Bold)
+                Row(horizontalArrangement=Arrangement.spacedBy(9.dp)) {
+                    CategoryCard("All",channels.size,Icons.Default.List,Modifier.weight(1f)) { browse("all") }
+                    CategoryCard("Favourites",favourite.size,Icons.Default.Favorite,Modifier.weight(1f)) { browse("fav") }
+                    CategoryCard("Recently watched",recent.size,Icons.Default.Refresh,Modifier.weight(1f)) { browse("recent") }
+                    CategoryCard("Movies",cat.movies.size,Icons.Default.PlayArrow,Modifier.weight(1f),movies)
+                    CategoryCard("TV Shows",cat.series.size,Icons.Default.Star,Modifier.weight(1f),shows)
                 }
             }
         }
-        val recent=settings.recents.mapNotNull { id->channels.firstOrNull { "live:${it.id}"==id } }
-        val favourite=channels.filter { "live:${it.id}" in settings.favourites }
+        item { Pill("TV Guide",onClick=guide) }
         for((label,list) in listOf("Recently watched" to recent,"Favourites" to favourite)) {
             if(list.isNotEmpty()) item {
                 Column(verticalArrangement=Arrangement.spacedBy(5.dp)) {
                     Text(label,fontSize=19.sp,fontWeight=FontWeight.Bold)
                     LazyRow(horizontalArrangement=Arrangement.spacedBy(8.dp),contentPadding=PaddingValues(4.dp)) {
-                        items(list,key={it.id}) { ch->TvTile(Modifier.width(165.dp).height(100.dp),onClick={play(Playback(list.map { vm.repository.live(c,it) },list.indexOf(ch),true))}) {
+                        items(list,key={it.id}) { ch->TvTile(Modifier.width(165.dp).height(100.dp),onClick={play(vm.repository.livePlayback(c,list,list.indexOf(ch)))}) {
                             Column(Modifier.fillMaxSize()) { Artwork(ch.icon,ch.name,Modifier.weight(1f).fillMaxWidth(),true);Text(ch.name,Modifier.padding(6.dp),maxLines=1,fontSize=12.sp) }
                         } }
                     }
@@ -202,4 +222,10 @@ private fun AccountScreen(state:IptvUiState,vm:IptvViewModel) {
         }
     }
     if(logout) AlertDialog(onDismissRequest={logout=false},title={Text("Log out?")},text={Text("This clears the saved login, favourites and viewing history.")},confirmButton={Pill("Log out",onClick=vm::logout)},dismissButton={Pill("Cancel",onClick={logout=false})})
+}
+
+
+@Composable
+private fun DashboardClock() {
+    Text(clockTime(rememberNow()),fontSize=17.sp,fontWeight=FontWeight.Bold)
 }

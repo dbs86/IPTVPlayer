@@ -19,7 +19,7 @@ fun GuideScreen(state:IptvUiState,vm:IptvViewModel,onPlay:(Playback)->Unit,onBac
     var offset by remember { mutableIntStateOf(0) }
     val start=(now/1800)*1800+offset*3600
     val end=start+3*3600
-    val channels=state.catalogue.liveChannels.filter { "live:${it.categoryId}" !in state.settings.hidden }
+    val channels=remember(state.catalogue.liveChannels,state.settings.hidden) { state.catalogue.liveChannels.filter { "live:${it.categoryId}" !in state.settings.hidden } }
     val c=state.session!!.credentials
     Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
@@ -37,7 +37,7 @@ fun GuideScreen(state:IptvUiState,vm:IptvViewModel,onPlay:(Playback)->Unit,onBac
                 itemsIndexed(channels,key={_,ch->ch.id}) { index,ch ->
                     val programs=state.guide[ch.epgId.lowercase(Locale.ROOT)].orEmpty().filter { it.end>start && it.start<end }.sortedBy { it.start }
                     Row(Modifier.fillMaxWidth().height(58.dp),horizontalArrangement=Arrangement.spacedBy(3.dp)) {
-                        TvTile(Modifier.width(152.dp).fillMaxHeight(),onClick={onPlay(Playback(channels.map { vm.repository.live(c,it) },index,true))}) {
+                        TvTile(Modifier.width(152.dp).fillMaxHeight(),onClick={onPlay(vm.repository.livePlayback(c,channels,index))}) {
                             Text(ch.name,Modifier.padding(8.dp),fontSize=12.sp,maxLines=3)
                         }
                         BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
@@ -45,7 +45,7 @@ fun GuideScreen(state:IptvUiState,vm:IptvViewModel,onPlay:(Playback)->Unit,onBac
                             programs.forEach { p->
                                 val x=((p.start.coerceAtLeast(start)-start).toFloat()/(end-start)).coerceIn(0f,1f)
                                 val w=((p.end.coerceAtMost(end)-p.start.coerceAtLeast(start)).toFloat()/(end-start)).coerceIn(0f,1f)
-                                if(w>0) TvTile(Modifier.offset(x=span*x).width(span*w).fillMaxHeight(),selected=p.start<=now && p.end>now,onClick={onPlay(Playback(channels.map { vm.repository.live(c,it) },index,true))}) {
+                                if(w>0) TvTile(Modifier.offset(x=span*x).width(span*w).fillMaxHeight(),selected=p.start<=now && p.end>now,onClick={onPlay(vm.repository.livePlayback(c,channels,index))}) {
                                     Text(p.title,Modifier.padding(5.dp),fontSize=11.sp,maxLines=3)
                                 }
                             }

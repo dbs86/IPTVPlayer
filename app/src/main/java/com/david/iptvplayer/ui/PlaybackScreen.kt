@@ -7,6 +7,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.compose.foundation.background
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -46,10 +48,15 @@ fun PlaybackScreen(playback:Playback,state:IptvUiState,vm:IptvViewModel,onBack:(
     var player by remember { mutableStateOf<ExoPlayer?>(null) }
     var zoom by remember { mutableStateOf(false) }
     var sleep by remember { mutableIntStateOf(0) }
+    var controlsVisible by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var digits by remember { mutableStateOf("") }
     var trackMode by remember { mutableStateOf<Int?>(null) }
-    val item=items[index]
+    val item=remember(items,index) { items[index] }
+    val timing=remember { VideoTiming() }
+    var offset by remember(index) { mutableIntStateOf(0) }
+    var restartAt by remember(index) { mutableStateOf<Long?>(null) }
+    SideEffect { timing.delayMs=offset }
     val initialResumes=remember { state.settings.resume.associateBy { it.id } }
     fun save(p:ExoPlayer?,i:Int) {
         if(!playback.live && p!=null && p.duration>0 && p.currentPosition>=0) {
@@ -64,7 +71,7 @@ fun PlaybackScreen(playback:Playback,state:IptvUiState,vm:IptvViewModel,onBack:(
     }
     fun handle(key:Int):Boolean {
         if(!playback.live) {
-            if(key==NativeKey.KEYCODE_MENU) { menu=!menu;return true }
+            if(key==NativeKey.KEYCODE_MENU || (key==NativeKey.KEYCODE_DPAD_UP && !controlsVisible)) { menu=!menu;return true }
             return false
         }
         if(menu) return false
@@ -85,7 +92,7 @@ fun PlaybackScreen(playback:Playback,state:IptvUiState,vm:IptvViewModel,onBack:(
     LaunchedEffect(Unit) {
         // Let the removed preview finish releasing the connection before opening the player.
         delay(350)
-        player=ExoPlayer.Builder(context).setMediaSourceFactory(
+        player=ExoPlayer.Builder(context,timing.factory(context)).setMediaSourceFactory(
             DefaultMediaSourceFactory(DefaultHttpDataSource.Factory().setUserAgent(USER_AGENT).setAllowCrossProtocolRedirects(true))
         ).build()
     }
@@ -107,7 +114,7 @@ fun PlaybackScreen(playback:Playback,state:IptvUiState,vm:IptvViewModel,onBack:(
         val listener=object:Player.Listener {
             override fun onPlayerError(e:PlaybackException) {
                 if(!fallback && item.fallback!=null) { fallback=true;p.setMediaItem(MediaItem.fromUri(item.fallback));p.prepare();p.play() }
-                else { error="Stream unavailable. Press Menu for retry.";overlay=true }
+                else { error="Stream unavailable. Open options to resync.";overlay=true }
             }
             override fun onPlaybackStateChanged(playbackState:Int) {
                 if(playbackState==Player.STATE_ENDED && !playback.live) {
@@ -118,7 +125,8 @@ fun PlaybackScreen(playback:Playback,state:IptvUiState,vm:IptvViewModel,onBack:(
         }
         p.addListener(listener)
         p.setMediaItem(MediaItem.fromUri(item.url))
-        if(!playback.live) initialResumes[item.id]?.position?.takeIf { it>0 }?.let { p.seekTo(it) }
+        if(!playback.live) (restartAt ?: initialResumes[item.id]?.position)?.takeIf { it>0 }?.let { p.seekTo(it) }
+        restartAt=null
         p.prepare();p.play()
         try {
             if(playback.live) {
@@ -130,7 +138,7 @@ fun PlaybackScreen(playback:Playback,state:IptvUiState,vm:IptvViewModel,onBack:(
     }
     LaunchedEffect(overlayTick,index,menu,error) { if(playback.live && !menu && error==null) { delay(5500);overlay=false } }
     LaunchedEffect(digits) {
-        if(digits.isNotEmpty()) { delay(1000);val target=items.indexOfFirst { it.channelNumber==digits.toIntOrNull() };digits="";if(target>=0) zap(target) }
+        if(digits.isNotEmpty()) { delay(1000);val number=digits.toIntOrNull();val target=playback.channels.indexOfFirst { it.number==number };digits="";if(target>=0) zap(target) }
     }
     LaunchedEffect(sleep) { if(sleep>0) { delay(sleep*60000L);save(player,index);onBack() } }
     val p=player
@@ -147,6 +155,7 @@ fun PlaybackScreen(playback:Playback,state:IptvUiState,vm:IptvViewModel,onBack:(
                     return super.dispatchKeyEvent(event)
                 }
             }.apply {
+                setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { visibility -> controlsVisible=visibility==android.view.View.VISIBLE })
                 this.player=p;useController=!playback.live;controllerAutoShow=true;isFocusable=true;requestFocus()
             }
         },update={view->view.player=p;view.resizeMode=if(zoom) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT},modifier=Modifier.fillMaxSize())
@@ -160,17 +169,28 @@ fun PlaybackScreen(playback:Playback,state:IptvUiState,vm:IptvViewModel,onBack:(
                 }
             }
         } else if(!playback.live) {
-            Text(item.title+"  ·  Hold OK for options",Modifier.align(Alignment.TopStart).background(Color.Black.copy(alpha=.65f)).padding(13.dp),color=Color.White,fontSize=16.sp)
+            Text(item.title+"  ·  ↑ Options",Modifier.align(Alignment.TopStart).background(Color.Black.copy(alpha=.65f)).padding(13.dp),color=Color.White,fontSize=16.sp)
             if(error!=null) Text(error!!,Modifier.align(Alignment.Center).background(Color.Black).padding(15.dp),color=Color.White)
         }
         if(digits.isNotBlank()) Text(digits,Modifier.align(Alignment.TopEnd).padding(25.dp).background(Color.Black).padding(15.dp),color=Color.White,fontSize=30.sp)
         if(menu) AlertDialog(onDismissRequest={menu=false},title={Text("Playback options")},text={
-            Column(verticalArrangement=Arrangement.spacedBy(7.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(7.dp)) {
+                Pill("Resync audio and video",onClick={
+                    if(!playback.live) restartAt=p?.currentPosition
+                    retry++;menu=false
+                })
+                Text("Picture delay  $offset ms",fontWeight=FontWeight.Bold)
+                Text("Sound late? Delay the picture. Sound early? Advance it.",fontSize=12.sp)
+                Row(horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+                    Pill("−50 ms",onClick={offset=(offset-50).coerceAtLeast(-500)})
+                    Pill("Reset",onClick={offset=0})
+                    Pill("+50 ms",onClick={offset=(offset+50).coerceAtMost(500)})
+                }
                 Pill(if(zoom) "Picture: Zoom" else "Picture: Fit",onClick={zoom=!zoom})
                 Pill("Audio tracks",onClick={trackMode=C.TRACK_TYPE_AUDIO})
                 Pill("Subtitle tracks",onClick={trackMode=C.TRACK_TYPE_TEXT})
                 Pill(if(sleep==0) "Sleep timer: Off" else "Sleep timer: $sleep min",onClick={sleep=when(sleep){0->30;30->60;60->90;else->0}})
-                Pill("Retry stream",onClick={retry++;menu=false})
+
                 if(playback.live) Pill("Last channel",onClick={zap(previous);menu=false})
             }
         },confirmButton={Pill("Close",onClick={menu=false})})

@@ -1,8 +1,18 @@
 # IPTV Player — Android TV
 
-Version **0.3.0 / versionCode 3** · package `com.david.iptvplayer`.
+Version **0.4.0 / versionCode 4** · package `com.david.iptvplayer`.
 
 Native Kotlin / Compose / Media3 app for Android TV. No channel subscriptions or media content are bundled; enter your own authorised Xtream Codes provider.
+
+## Update from v0.3.0
+
+Upload the extracted app folder and README.md to your repository root. Keep your existing signed workflow and secrets. Once the tests and build pass, create a fresh v0.4.0 tag on the updated commit. Check for app-debug.apk under that release. Install over the previous copy using the same key.
+
+- Live TV displays the stadium region of the supplied dashboard PNG. The entire reference file is included as a raw resource. All controls and lists are native. Continue Watching appears after viewing eligible content.
+- Keep Midnight, OLED black and Gold. Try Platinum, Sapphire, Champagne, Bordeaux, Jade and Copper in Appearance. Old discontinued selections fall back visually to Midnight. Choose a theme to clear overrides.
+- Channel URLs resolve on demand. Catalogue refresh now processes one section at a time. Programme search and poster preparation run in the background.
+- Open playback options with Right on Live TV or Up when the movie controls have faded. Menu also works. Resync reopens the live feed or reloads on-demand video at the current position. If sound arrives late, choose +50 ms to delay the picture. If sound arrives early, choose −50 ms. Adjust up to 500 ms either way. Reset restores zero. Timing resets on channel or episode change and player exit.
+- Timing is manual. No device benchmarks or automatic correction of provider timing errors are claimed. Check tuning speed, a known live broadcast, a movie and a signed upgrade before relying on this build.
 
 ## Status
 
@@ -23,7 +33,7 @@ This is a consolidated source build candidate, **not a compiled APK**. It has be
 
 - M3U URL/file providers, multiple simultaneous provider profiles.
 - PIN-lock protected categories; hiding is not parental protection.
-- Provider trailer links; more backdrop-rich layouts, additional layouts and theme refinement. The dashboard is inspired by the approved mock-up, but uses provider artwork rather than the mock-up's example images. Live hero falls back to available channel artwork. Sora/Inter are not bundled.
+- Provider trailer links; more backdrop-rich layouts, additional layouts and theme refinement. The dashboard is inspired by the approved mock-up, but uses provider artwork rather than the mock-up's example images. Live TV uses the supplied stadium reference. Sora/Inter are not bundled.
 - More extensive parser/Compose tests, real-device focus, layout, codec and connection testing, image/EPG behaviour on large provider libraries and on different hardware.
 - Some playback controls and track selection are dependent on device and stream; a low-resolution preview is requested, not guaranteed by single-variant streams.
 
@@ -33,7 +43,7 @@ This is a consolidated source build candidate, **not a compiled APK**. It has be
 2. Extract the full ZIP. Upload the **contents** of `IptvPlayer-update` into the repository root, not the enclosing folder. Include the hidden `.github/workflows/build.yml` and `.gitignore`. On macOS press Command-Shift-Period in Finder to show hidden files. If GitHub's upload page drops the hidden workflow folder, use Add file > Create new file and enter `.github/workflows/build.yml`, then paste its content.
 3. Commit to `main` or `master`. In the Actions tab, check the build job.
 4. Configure persistent signing before the first TV installation if you want future updates without uninstalling (see below).
-5. When the build succeeds, create a release with a **new** tag, e.g. `v0.3.0`. The workflow builds and attaches `app-debug.apk` to that release. A tag must point to the commit containing the files.
+5. When the build succeeds, create a release with a **new** tag, e.g. `v0.4.0`. The workflow builds and attaches `app-debug.apk` to that release. A tag must point to the commit containing the files.
 6. Use Downloader on your TV with:
 
    `https://github.com/<owner>/<repo>/releases/latest/download/app-debug.apk`
@@ -95,3 +105,23 @@ The APK is uploaded as the `iptv-player-debug` artifact and for version tags as 
 6. Send any GitHub compile error exactly as shown (especially the first Kotlin error) before installing.
 
 Never commit provider credentials or a signing key. Source authored independently; no reference-repository code was imported.
+
+## Files changed in 0.4.0
+
+- `README.md`
+- `app/build.gradle.kts`
+- `app/src/main/java/com/david/iptvplayer/data/XtreamRepository.kt`
+- `app/src/main/java/com/david/iptvplayer/data/model/CatalogueModels.kt`
+- `app/src/main/java/com/david/iptvplayer/ui/AppearanceScreen.kt`
+- `app/src/main/java/com/david/iptvplayer/ui/Cinema.kt`
+- `app/src/main/java/com/david/iptvplayer/ui/GuideScreen.kt`
+- `app/src/main/java/com/david/iptvplayer/ui/IptvRoot.kt`
+- `app/src/main/java/com/david/iptvplayer/ui/IptvViewModel.kt`
+- `app/src/main/java/com/david/iptvplayer/ui/LibraryScreen.kt`
+- `app/src/main/java/com/david/iptvplayer/ui/LiveScreen.kt`
+- `app/src/main/java/com/david/iptvplayer/ui/PlaybackScreen.kt`
+- `app/src/main/java/com/david/iptvplayer/ui/TvComponents.kt`
+- `app/src/main/java/com/david/iptvplayer/ui/VideoTiming.kt`
+- `app/src/main/java/com/david/iptvplayer/ui/theme/Theme.kt`
+- `app/src/main/res/raw/dashboard.png`
+- `app/src/test/java/com/david/iptvplayer/data/ChannelQueueTest.kt`

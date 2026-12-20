@@ -12,16 +12,17 @@ import androidx.compose.ui.unit.Density
 import com.david.iptvplayer.data.Appearance
 
 val LocalAppearance=staticCompositionLocalOf { Appearance() }
-private data class Palette(val bg:Color,val panel:Color,val accent:Color,val text:Color)
+internal val finishes=listOf("Midnight","OLED black","Gold","Platinum","Sapphire","Champagne","Bordeaux","Jade","Copper")
+internal data class Palette(val bg:Color,val panel:Color,val accent:Color,val text:Color)
 private fun hex(s:String):Color?=runCatching { Color(android.graphics.Color.parseColor(s)) }.getOrNull()
-private fun palette(theme:String):Palette=when(theme) {
+internal fun palette(theme:String):Palette=when(theme) {
     "OLED black" -> Palette(Color.Black,Color(0xFF151515),Color(0xFF61A0FF),TextPrimary)
-    "Charcoal" -> Palette(Color(0xFF191B20),Color(0xFF272A31),Color(0xFFB0C8EF),TextPrimary)
-    "Ocean" -> Palette(Color(0xFF041C29),Color(0xFF10394A),Color(0xFF42DBED),TextPrimary)
-    "Sunset" -> Palette(Color(0xFF211218),Color(0xFF3B202B),Color(0xFFFF9B65),TextPrimary)
-    "Forest" -> Palette(Color(0xFF101B17),Color(0xFF1C3329),Color(0xFF68D6A0),TextPrimary)
-    "Violet" -> Palette(Color(0xFF150E27),Color(0xFF2B2044),Color(0xFFBB9BFF),TextPrimary)
-    "Daylight" -> Palette(Color(0xFFF0F3FA),Color(0xFFE0E6F0),Color(0xFF215BC9),Color(0xFF172236))
+    "Platinum" -> Palette(Color(0xFF0D1015),Color(0xFF202632),Color(0xFFD4E2F5),Color(0xFFF9FAFD))
+    "Sapphire" -> Palette(Color(0xFF030B1D),Color(0xFF0C2141),Color(0xFF489EFF),Color(0xFFEEF6FF))
+    "Champagne" -> Palette(Color(0xFF181410),Color(0xFF322A24),Color(0xFFF1D8AE),Color(0xFFFFF9EF))
+    "Bordeaux" -> Palette(Color(0xFF11090F),Color(0xFF301722),Color(0xFFF694A9),Color(0xFFFFF1F1))
+    "Jade" -> Palette(Color(0xFF031411),Color(0xFF0F2B27),Color(0xFF63D9B5),Color(0xFFE9FFF6))
+    "Copper" -> Palette(Color(0xFF100F10),Color(0xFF2A2020),Color(0xFFECAB81),Color(0xFFFFF4EC))
     "Gold" -> Palette(Color(0xFF10100E),Color(0xFF25231D),Color(0xFFE7BD67),Color(0xFFFFF6E4))
     else -> Palette(Ink,Surface,Accent,TextPrimary)
 }
@@ -34,7 +35,7 @@ fun IptvTheme(appearance:Appearance=Appearance(),content:@Composable ()->Unit) {
     val accent=hex(appearance.accent) ?: p.accent
     val soft=lerp(text,bg,0.23f)
     val isDefault=appearance.theme=="Midnight" && listOf(appearance.accent,appearance.background,appearance.panel,appearance.text).all { it.isBlank() }
-    val colors=darkColorScheme(primary=accent,onPrimary=if(accent.luminance()>0.34f) OnAccent else Color.White,
+    val colors=darkColorScheme(primary=accent,onPrimary=if(accent.luminance()>0.18f) OnAccent else Color.White,
         background=bg,onBackground=text,surface=panel,onSurface=text,surfaceVariant=if(isDefault) Raised else lerp(panel,text,0.10f),
         onSurfaceVariant=if(isDefault) TextSoft else soft,outline=if(isDefault) Line else lerp(panel,text,0.20f),error=Color(0xFFFF6877))
     val family=when(appearance.font) {

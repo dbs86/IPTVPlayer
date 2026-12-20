@@ -15,5 +15,13 @@ data class Catalogue(
     val seriesCategories: List<Category> = emptyList(), val series: List<Series> = emptyList()
 )
 data class PlayItem(val id: String, val title: String, val url: String, val artwork: String = "", val fallback: String? = null, val channelNumber: Int = 0, val seriesId: String = "")
-data class Playback(val items: List<PlayItem>, val index: Int, val live: Boolean)
+data class Playback(val items: List<PlayItem>, val index: Int, val live: Boolean, val channels:List<LiveChannel> = emptyList())
 data class ResumeEntry(val id: String, val title: String, val artwork: String, val position: Long, val duration: Long, val seriesId: String)
+
+internal class ChannelQueue(
+    private val channels:List<LiveChannel>,
+    private val resolve:(LiveChannel)->PlayItem
+) : AbstractList<PlayItem>() {
+    override val size get()=channels.size
+    override fun get(index:Int)=resolve(channels[index])
+}

@@ -65,7 +65,7 @@ class IptvViewModel @Inject constructor(val repository:XtreamRepository,private 
         catalogueJob=viewModelScope.launch {
             _state.update { it.copy(loading=true,catalogueError=null) }
             val err=try {
-                repository.refreshCatalogue(c) { cat -> _state.update { if(it.session?.credentials==c) it.copy(catalogue=cat) else it }; withContext(Dispatchers.Main) { startGuide() } }
+                repository.refreshCatalogue(c,_state.value.catalogue) { cat -> _state.update { if(it.session?.credentials==c) it.copy(catalogue=cat) else it }; withContext(Dispatchers.Main) { startGuide() } }
             } catch(e:CancellationException) { throw e } catch(_:Exception) { "Unable to refresh catalogue." }
             _state.update { if(it.session?.credentials==c) it.copy(loading=false,catalogueError=err) else it }
             if(_state.value.session?.credentials==c) startGuide()

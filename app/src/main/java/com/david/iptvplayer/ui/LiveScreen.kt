@@ -34,56 +34,70 @@ import com.david.iptvplayer.data.model.*
 import com.david.iptvplayer.ui.theme.LocalAppearance
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 @Composable
-fun LiveScreen(state:IptvUiState,vm:IptvViewModel,onPlay:(Playback)->Unit,onGuide:()->Unit) {
+fun LiveScreen(state:IptvUiState,vm:IptvViewModel,onPlay:(Playback)->Unit,onGuide:()->Unit,initialCategory:String) {
     val c=state.session!!.credentials
     val cat=state.catalogue
     val settings=state.settings
     val appearance=LocalAppearance.current
     val now=rememberNow()
     val all=remember(cat.liveChannels,settings.hidden) { cat.liveChannels.filter { "live:${it.categoryId}" !in settings.hidden } }
-    var category by rememberSaveable { mutableStateOf("all") }
+    var category by rememberSaveable(initialCategory) { mutableStateOf(initialCategory) }
     var query by rememberSaveable { mutableStateOf("") }
     var programmeQuery by rememberSaveable { mutableStateOf("") }
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     val fav=remember { FocusRequester() }
     val firstResult=remember { FocusRequester() }
-    val counts=remember(all) { all.groupingBy { it.categoryId }.eachCount() }
-    val filtered=remember(all,category,query,settings) {
+    val groups=remember(all) { all.groupBy { it.categoryId } }
+    val byId=remember(all) { all.associateBy { "live:${it.id}" } }
+    val favourites=remember(byId,settings.favourites) { settings.favourites.mapNotNull(byId::get).sortedBy { it.number } }
+    val recent=remember(byId,settings.recents) { settings.recents.mapNotNull(byId::get) }
+    val filtered=remember(all,category,query,favourites,recent) {
         val base=when(category) {
             "all"->all
-            "fav"->all.filter { "live:${it.id}" in settings.favourites }
-            "recent"->settings.recents.mapNotNull { key->all.firstOrNull { "live:${it.id}"==key } }
-            else->all.filter { it.categoryId==category }
+            "fav"->favourites
+            "recent"->recent
+            else->groups[category].orEmpty()
         }
         if(query.isBlank())base else base.filter { it.name.contains(query,true) || it.number.toString()==query }
     }
-    val hits=remember(all,state.guide,programmeQuery,now) {
-        if(programmeQuery.isBlank()) emptyList() else all.flatMap { ch ->
-            state.guide[ch.epgId.lowercase(Locale.ROOT)].orEmpty().filter { it.end>now && it.title.contains(programmeQuery,true) }.map { ProgrammeHit(ch,it) }
-        }.sortedBy { it.programme.start }.take(1500)
-    }
     val searching=programmeQuery.isNotBlank()
-    val selected=if(searching) hits.firstOrNull { it.channel.id==selectedId }?.channel ?: hits.firstOrNull()?.channel else filtered.firstOrNull { it.id==selectedId } ?: filtered.firstOrNull()
+    val term=programmeQuery.trim()
+    val hits by produceState<List<ProgrammeHit>>(emptyList(),all,state.guide,programmeQuery,now/60) {
+        val searchText=term
+        if(searchText.isEmpty()) { value=emptyList();return@produceState }
+        delay(180)
+        value=withContext(Dispatchers.Default) {
+            all.flatMap { ch ->
+                state.guide[ch.epgId.lowercase(Locale.ROOT)].orEmpty()
+                    .filter { it.end>now && it.title.contains(searchText,true) }.map { ProgrammeHit(ch,it) }
+            }.sortedBy { it.programme.start }.take(1500)
+        }
+    }
+    val selection=remember(filtered) { if(filtered===all) byId else filtered.associateBy { "live:"+it.id } }
+    val selected=remember(searching,hits,filtered,selectedId) {
+        if(searching) hits.firstOrNull { it.channel.id==selectedId }?.channel ?: hits.firstOrNull()?.channel
+        else selection["live:"+selectedId] ?: filtered.firstOrNull()
+    }
     var short by remember(selected?.id) { mutableStateOf<List<Programme>>(emptyList()) }
     LaunchedEffect(selected?.id) {
         delay(450)
         selected?.let { ch -> short=try { vm.repository.shortEpg(c,ch.id) } catch(e:CancellationException) { throw e } catch(_:Exception) { emptyList() } }
     }
     LaunchedEffect(cat.liveChannels.size) { vm.startGuide() }
-    fun play(ch:LiveChannel,playlist:List<LiveChannel>) {
-        val items=playlist.map { vm.repository.live(c,it) }
-        val index=playlist.indexOfFirst { it.id==ch.id }.coerceAtLeast(0)
-        if(items.isNotEmpty()) onPlay(Playback(items,index,true))
+    fun play(ch:LiveChannel,playlist:List<LiveChannel>,index:Int=playlist.indexOfFirst { it.id==ch.id }.coerceAtLeast(0)) {
+        if(playlist.isNotEmpty()) onPlay(vm.repository.livePlayback(c,playlist,index))
     }
     Row(Modifier.fillMaxSize(),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
         LazyColumn(Modifier.width(142.dp).fillMaxHeight(),verticalArrangement=Arrangement.spacedBy(5.dp),contentPadding=PaddingValues(3.dp)) {
             item { Pill("TV Guide",modifier=Modifier.fillMaxWidth(),onClick=onGuide) }
-            val categories=listOf(Category("all","All"),Category("fav","Favourites"),Category("recent","Recently watched"))+cat.liveCategories.filter { (counts[it.id] ?:0)>0 }
+            val categories=listOf(Category("all","All"),Category("fav","Favourites"),Category("recent","Recently watched"))+cat.liveCategories.filter { (groups[it.id]?.size ?:0)>0 }
             items(categories.distinctBy { it.id },key={it.id}) { entry ->
-                val count=when(entry.id) {"all"->all.size;"fav"->all.count { "live:${it.id}" in settings.favourites };"recent"->all.count { "live:${it.id}" in settings.recents };else->counts[entry.id] ?:0}
+                val count=when(entry.id) {"all"->all.size;"fav"->favourites.size;"recent"->recent.size;else->groups[entry.id]?.size ?:0}
                 TvTile(Modifier.fillMaxWidth(),category==entry.id,onFocus={category=entry.id;query="";programmeQuery=""},onClick={category=entry.id;query="";programmeQuery=""}) {
                     Column(Modifier.padding(9.dp)) { Text(entry.name,maxLines=2,fontSize=13.sp,fontWeight=FontWeight.Medium);Text("$count",fontSize=10.sp,color=MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
@@ -103,7 +117,7 @@ fun LiveScreen(state:IptvUiState,vm:IptvViewModel,onPlay:(Playback)->Unit,onGuid
                     }
                 } else itemsIndexed(filtered,key={_,ch->ch.id}) { i,ch ->
                     TvTile(Modifier.fillMaxWidth().then(if(i==0) Modifier.focusRequester(firstResult) else Modifier).focusProperties { right=fav },
-                        selected?.id==ch.id,onFocus={selectedId=ch.id},onClick={play(ch,filtered)}) {
+                        selected?.id==ch.id,onFocus={selectedId=ch.id},onClick={play(ch,filtered,i)}) {
                         Row(Modifier.padding(8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                             Text(if(ch.number>0) ch.number.toString() else "–",Modifier.width(32.dp),fontSize=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
                             Artwork(ch.icon,ch.name,Modifier.size(43.dp).clip(RoundedCornerShape(7.dp)),true)
@@ -117,7 +131,7 @@ fun LiveScreen(state:IptvUiState,vm:IptvViewModel,onPlay:(Playback)->Unit,onGuid
         Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(9.dp)) {
             if(selected!=null) {
                 val ch=selected
-                val item=vm.repository.live(c,ch)
+                val item=remember(c,ch) { vm.repository.live(c,ch) }
                 if(appearance.preview) Preview(item,Modifier.fillMaxWidth().aspectRatio(16f/9f)) else Artwork(ch.icon,ch.name,Modifier.fillMaxWidth().aspectRatio(16f/9f).clip(RoundedCornerShape(10.dp)),true)
                 Text(ch.name,fontSize=21.sp,fontWeight=FontWeight.Bold)
                 Text(if(ch.number>0) "Channel ${ch.number}" else "Live TV",color=MaterialTheme.colorScheme.onSurfaceVariant,fontSize=12.sp)

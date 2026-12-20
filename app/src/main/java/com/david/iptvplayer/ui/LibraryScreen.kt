@@ -20,6 +20,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import com.david.iptvplayer.data.model.*
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+private data class Shelf(val rows:List<PosterItem>,val keys:Set<String>,val groups:Map<String,List<PosterItem>>)
 
 data class PosterItem(val id:String,val title:String,val image:String,val rating:String,val categoryId:String,val added:Long,val plot:String)
 @Composable
@@ -27,22 +31,38 @@ fun LibraryScreen(state:IptvUiState,vm:IptvViewModel,shows:Boolean,onMovie:(Movi
     val catalog=state.catalogue
     val prefix=if(shows) "series:" else "movie:"
     val categories=if(shows) catalog.seriesCategories else catalog.movieCategories
-    val visible=remember(catalog,shows,state.settings.hidden) {
-        if(shows) catalog.series.filter { "series:${it.categoryId}" !in state.settings.hidden }.map { PosterItem(it.id,it.name,it.poster,it.rating,it.categoryId,it.added,it.plot) }
-        else catalog.movies.filter { "movie:${it.categoryId}" !in state.settings.hidden }.map { PosterItem(it.id,it.name,it.poster,it.rating,it.categoryId,it.added,it.plot) }
-    }
-    var category by rememberSaveable(shows) { mutableStateOf("all") }
-    var search by rememberSaveable(shows) { mutableStateOf("") }
-    val results=remember(visible,category,search,state.settings.favourites) {
-        if(search.isNotBlank()) visible.filter { it.title.contains(search,true) }
-        else when(category) {
-            "all"->visible
-            "recent"->visible.sortedByDescending { it.added }.take(250)
-            "my"->visible.filter { prefix+it.id in state.settings.favourites }
-            else->visible.filter { it.categoryId==category }
+    val hidden=state.settings.hidden
+    val source=if(shows) catalog.series else catalog.movies
+    val shelf by produceState<Shelf?>(null,source,shows,hidden) {
+        value=withContext(Dispatchers.Default) {
+            val rows=if(shows) catalog.series.filter { "series:${it.categoryId}" !in hidden }.map { PosterItem(it.id,it.name,it.poster,it.rating,it.categoryId,it.added,it.plot) }
+                else catalog.movies.filter { "movie:${it.categoryId}" !in hidden }.map { PosterItem(it.id,it.name,it.poster,it.rating,it.categoryId,it.added,it.plot) }
+            Shelf(rows,rows.mapTo(hashSetOf()) { prefix+it.id },rows.groupBy { it.categoryId })
         }
     }
-    val resume=state.settings.resume.filter { r -> if(shows) r.seriesId.isNotBlank() && visible.any { it.id==r.seriesId } else r.id.startsWith("movie:") && visible.any { prefix+it.id==r.id } }
+    val visible=shelf?.rows.orEmpty()
+    var category by rememberSaveable(shows) { mutableStateOf("all") }
+    var search by rememberSaveable(shows) { mutableStateOf("") }
+    val favourites=state.settings.favourites
+    val results by produceState<List<PosterItem>>(emptyList(),shelf,category,search,favourites) {
+        val term=search.trim()
+        val section=category
+        val current=shelf
+        value=withContext(Dispatchers.Default) {
+            if(term.isNotEmpty()) visible.filter { it.title.contains(term,true) }
+            else when(section) {
+                "all" -> visible
+                "recent" -> visible.sortedByDescending { it.added }.take(250)
+                "my" -> visible.filter { prefix+it.id in favourites }
+                else -> current?.groups?.get(section).orEmpty()
+            }
+        }
+    }
+    val visibleIds=shelf?.keys.orEmpty()
+    val ids=shelf?.groups?.keys.orEmpty()
+    val resume=remember(visibleIds,state.settings.resume) {
+        state.settings.resume.filter { r -> if(shows) "series:"+r.seriesId in visibleIds else r.id in visibleIds }
+    }
     val focusResult=remember { FocusRequester() }
     fun detail(item:PosterItem) {
         if(shows) catalog.series.firstOrNull { it.id==item.id }?.let(onSeries)
@@ -54,12 +74,11 @@ fun LibraryScreen(state:IptvUiState,vm:IptvViewModel,shows:Boolean,onMovie:(Movi
             item { SearchBox(if(shows) "Search shows" else "Search movies",search,{search=it;category="all"},Modifier.width(172.dp),{runCatching { focusResult.requestFocus() }}) }
             item { Pill("My List",category=="my",onClick={category="my";search=""}) }
             item { Pill("Recently added",category=="recent",onClick={category="recent";search=""}) }
-            val ids=visible.map { it.categoryId }.toSet()
+
             items(categories.filter { it.id in ids }.distinctBy { it.id },key={it.id}) { entry -> Pill(entry.name,category==entry.id,onClick={category=entry.id;search=""}) }
         }
-        var hero by remember(shows) { mutableStateOf<PosterItem?>(null) }
-        val featured=hero?.takeIf { it in results } ?: results.firstOrNull()
-        if(results.isEmpty()) EmptyPanel(if(state.loading) "Loading library…" else "No matching content.")
+        val featured=results.firstOrNull()
+        if(results.isEmpty()) EmptyPanel(if(state.loading || shelf==null) "Loading library…" else "No matching content.")
         else LazyVerticalGrid(columns=GridCells.Adaptive(140.dp),modifier=Modifier.fillMaxSize(),horizontalArrangement=Arrangement.spacedBy(10.dp),verticalArrangement=Arrangement.spacedBy(9.dp),contentPadding=PaddingValues(5.dp)) {
             if(category=="all" && search.isBlank()) {
                 featured?.let { f ->
@@ -72,23 +91,14 @@ fun LibraryScreen(state:IptvUiState,vm:IptvViewModel,shows:Boolean,onMovie:(Movi
                         Text("Continue Watching",fontSize=19.sp,fontWeight=FontWeight.Bold)
                         LazyRow(horizontalArrangement=Arrangement.spacedBy(9.dp),contentPadding=PaddingValues(4.dp)) {
                             items(resume,key={it.id}) { r ->
-                                TvTile(Modifier.width(205.dp).height(112.dp),onClick={onResume(r)}) {
-                                    Box(Modifier.fillMaxSize()) {
-                                        Artwork(r.artwork,r.title,Modifier.fillMaxSize())
-                                        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent,Color.Black.copy(alpha=.92f)))))
-                                        Column(Modifier.align(Alignment.BottomStart).padding(9.dp)) {
-                                            Text(r.title,color=Color.White,maxLines=2,overflow=TextOverflow.Ellipsis,fontSize=12.sp,fontWeight=FontWeight.Bold)
-                                            if(r.duration>0) LinearProgressIndicator(progress={(r.position.toFloat()/r.duration).coerceIn(0f,1f)},modifier=Modifier.fillMaxWidth())
-                                        }
-                                    }
-                                }
+                                ContinueCard(r) { onResume(r) }
                             }
                         }
                     }
                 }
             }
             itemsIndexed(results,key={_,p->p.id}) { index,p ->
-                TvTile(Modifier.fillMaxWidth().then(if(index==0) Modifier.focusRequester(focusResult) else Modifier),onFocus={hero=p},onClick={detail(p)}) {
+                TvTile(Modifier.fillMaxWidth().then(if(index==0) Modifier.focusRequester(focusResult) else Modifier),onClick={detail(p)}) {
                     Column(Modifier.padding(4.dp),verticalArrangement=Arrangement.spacedBy(5.dp)) {
                         Artwork(p.image,p.title,Modifier.fillMaxWidth().aspectRatio(2f/3f).clip(RoundedCornerShape(7.dp)))
                         Text(p.title,Modifier.padding(horizontal=4.dp),maxLines=2,overflow=TextOverflow.Ellipsis,fontSize=13.sp,fontWeight=FontWeight.SemiBold)
@@ -108,7 +118,7 @@ fun Hero(title:String,image:String,detail:String,rating:String,action:String,onC
             Text(title,fontSize=27.sp,fontWeight=FontWeight.Bold,maxLines=2,overflow=TextOverflow.Ellipsis)
             if(rating.isNotBlank()) Text("★ $rating",color=MaterialTheme.colorScheme.primary,fontSize=12.sp)
             Text(detail,fontSize=13.sp,maxLines=2,overflow=TextOverflow.Ellipsis,color=MaterialTheme.colorScheme.onSurfaceVariant)
-            Pill("▶  $action",selected=true,onClick=onClick)
+            CinemaButton(action,onClick)
         }
     }
 }

@@ -40,7 +40,7 @@ fun TvTile(modifier:Modifier=Modifier,selected:Boolean=false,onFocus:()->Unit={}
         .focusable()
         .scale(if(focused) 1.025f else 1f)
         .clip(shape).background(if(focused || selected) c.surfaceVariant else c.surface)
-        .border(if(focused) 3.dp else 1.dp,if(focused) Color.White else if(selected) c.primary else c.outline,shape),
+        .border(if(focused) 3.dp else 1.dp,if(focused) lerp(c.primary,Color.White,.37f) else if(selected) c.primary else c.outline,shape),
         contentAlignment=Alignment.CenterStart) { content(focused) }
 }
 @Composable
@@ -81,9 +81,10 @@ fun SearchBox(label:String,value:String,onValue:(String)->Unit,modifier:Modifier
 }
 @Composable
 fun Artwork(url:String,title:String,modifier:Modifier=Modifier,fit:Boolean=false) {
+    var loaded by remember(url) { mutableStateOf(false) }
     Box(modifier.background(MaterialTheme.colorScheme.surfaceVariant),contentAlignment=Alignment.Center) {
-        Text(title.trim().split(Regex("\\s+")).take(2).mapNotNull { it.firstOrNull()?.uppercase() }.joinToString(""),fontWeight=FontWeight.Bold,color=MaterialTheme.colorScheme.onSurfaceVariant,fontSize=20.sp)
-        if(url.isNotBlank()) AsyncImage(model=url,contentDescription=title,modifier=Modifier.fillMaxSize(),contentScale=if(fit) ContentScale.Fit else ContentScale.Crop)
+        if(!loaded) Text(title.trim().split(Regex("\\s+")).take(2).mapNotNull { it.firstOrNull()?.uppercase() }.joinToString(""),fontWeight=FontWeight.Bold,color=MaterialTheme.colorScheme.onSurfaceVariant,fontSize=20.sp)
+        if(url.isNotBlank()) AsyncImage(model=url,onSuccess={loaded=true},contentDescription=title,modifier=Modifier.fillMaxSize(),contentScale=if(fit) ContentScale.Fit else ContentScale.Crop)
     }
 }
 @Composable

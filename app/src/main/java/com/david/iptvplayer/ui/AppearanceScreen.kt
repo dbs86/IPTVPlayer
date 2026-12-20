@@ -14,13 +14,30 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import com.david.iptvplayer.data.Appearance
+import com.david.iptvplayer.ui.theme.*
+import androidx.compose.ui.graphics.Brush
 
 @Composable
 fun AppearanceScreen(a:Appearance,change:(Appearance)->Unit) {
     Row(Modifier.fillMaxSize(),horizontalArrangement=Arrangement.spacedBy(18.dp)) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)) {
             Text("Appearance",fontSize=24.sp,fontWeight=FontWeight.Bold)
-            Choices("Theme",listOf("Midnight","OLED black","Charcoal","Ocean","Sunset","Forest","Violet","Daylight","Gold"),a.theme) { change(a.copy(theme=it,accent="",background="",panel="",text="")) }
+            LazyRow(horizontalArrangement=Arrangement.spacedBy(9.dp),contentPadding=PaddingValues(5.dp)) {
+                items(finishes,key={it}) { name ->
+                    val swatch=palette(name)
+                    val active=(a.theme.takeIf { it in finishes } ?: "Midnight")==name
+                    TvTile(Modifier.width(130.dp).height(74.dp),active,onClick={
+                        change(a.copy(theme=name,accent="",background="",panel="",text=""))
+                    }) {
+                        Column(Modifier.fillMaxSize().padding(3.dp).clip(RoundedCornerShape(7.dp))
+                            .background(Brush.linearGradient(listOf(swatch.panel,swatch.bg))).padding(9.dp),
+                            verticalArrangement=Arrangement.SpaceBetween) {
+                            Box(Modifier.width(34.dp).height(4.dp).background(swatch.accent,CircleShape))
+                            Text((if(active)"✓ " else "")+name,color=swatch.text,fontSize=12.sp,fontWeight=FontWeight.Bold)
+                        }
+                    }
+                }
+            }
             ColourChoices("Accent",a.accent){change(a.copy(accent=it))}
             ColourChoices("Background",a.background){change(a.copy(background=it))}
             ColourChoices("Panels and boxes",a.panel){change(a.copy(panel=it))}
