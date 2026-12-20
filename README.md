@@ -1,18 +1,35 @@
 # IPTV Player — Android TV
 
-Version **0.4.0 / versionCode 4** · package `com.david.iptvplayer`.
+Version **0.5.0 / versionCode 5** · package `com.david.iptvplayer`.
 
 Native Kotlin / Compose / Media3 app for Android TV. No channel subscriptions or media content are bundled; enter your own authorised Xtream Codes provider.
 
-## Update from v0.3.0
+## Update from v0.3.0 or v0.4.0
 
-Upload the extracted app folder and README.md to your repository root. Keep your existing signed workflow and secrets. Once the tests and build pass, create a fresh v0.4.0 tag on the updated commit. Check for app-debug.apk under that release. Install over the previous copy using the same key.
+Upload the extracted app folder and README.md to your repository root. Keep your existing signed workflow and secrets. Once the tests and build pass, create a fresh v0.5.0 tag on the updated commit. Check for app-debug.apk under that release. Install over the previous copy using the same key.
 
 - Live TV displays the stadium region of the supplied dashboard PNG. The entire reference file is included as a raw resource. All controls and lists are native. Continue Watching appears after viewing eligible content.
 - Keep Midnight, OLED black and Gold. Try Platinum, Sapphire, Champagne, Bordeaux, Jade and Copper in Appearance. Old discontinued selections fall back visually to Midnight. Choose a theme to clear overrides.
 - Channel URLs resolve on demand. Catalogue refresh now processes one section at a time. Programme search and poster preparation run in the background.
-- Open playback options with Right on Live TV or Up when the movie controls have faded. Menu also works. Resync reopens the live feed or reloads on-demand video at the current position. If sound arrives late, choose +50 ms to delay the picture. If sound arrives early, choose −50 ms. Adjust up to 500 ms either way. Reset restores zero. Timing resets on channel or episode change and player exit.
-- Timing is manual. No device benchmarks or automatic correction of provider timing errors are claimed. Check tuning speed, a known live broadcast, a movie and a signed upgrade before relying on this build.
+### TV updates
+
+Install this signed release once using Downloader. Keep the old installation and its saved settings. Use https://github.com/dbs86/IPTVPlayer/releases/download/v0.5.0/app-debug.apk after the tag build succeeds. If Android rejects a signature mismatch, check signing before considering any uninstall.
+
+Future updates use the latest published stable GitHub release on dbs86/IPTVPlayer. Each release must have a new vX.Y.Z tag matching versionName, a higher versionCode and the same signing certificate. Keep app-debug.apk as the asset name. Your existing GitHub workflow still needs a new version tag to publish each build. No extra GitHub token is stored in the app.
+
+The startup check is silent on network errors. It is throttled for 15 minutes after a successful check with no update. Account → Check for updates bypasses that delay and the 24-hour reminder. During playback the prompt waits. Update now downloads the APK to private cache. The app checks the release URL, file size, SHA-256 when supplied, package, version and signer. Android may require permission to install unknown apps specifically for IPTV and asks for installation confirmation. Managed TVs can block sideloading. The full APK downloads each time. Keep Downloader as a fallback.
+
+### Playback and navigation
+
+- The TV banner, launcher and app header share a blue folded play mark.
+- The top tabs leave the focus tree while a film, series or guide page is open. Movie details focus the Play button first.
+- Live playback takes over a matching preview and releases its resolution limits. Cold starts target 750 ms of buffered media, subject to network, decoder and stream behaviour. Preview still uses one connection.
+- Highest supported bitrate is selected by default. Choose Adaptive in playback options if playback stalls. Actual resolution depends on source, bandwidth, codec and hardware. The live overlay shows the current video dimensions when available.
+- Press Right in Live TV, or Up after on-demand controls fade. Menu also opens options. Resync reopens a live feed or reloads on-demand playback at the current position. For late sound delay the picture with +25 ms. For early sound use −25 ms. Adjust within ±500 ms. Live adjustments persist per server and channel on this TV, shared across accounts on the same server. Reset clears the correction. A fixed adjustment cannot repair a constantly changing source offset.
+
+### Verify on the TV
+
+Try opening a movie, then a series, and use Back after playback. Compare a cold tune with opening a playing preview. Check sync on a newsreader and then switch channels and return. Use Account → Check for updates. An end-to-end upgrade requires a subsequent signed release with a higher version.
 
 ## Status
 
@@ -43,7 +60,7 @@ This is a consolidated source build candidate, **not a compiled APK**. It has be
 2. Extract the full ZIP. Upload the **contents** of `IptvPlayer-update` into the repository root, not the enclosing folder. Include the hidden `.github/workflows/build.yml` and `.gitignore`. On macOS press Command-Shift-Period in Finder to show hidden files. If GitHub's upload page drops the hidden workflow folder, use Add file > Create new file and enter `.github/workflows/build.yml`, then paste its content.
 3. Commit to `main` or `master`. In the Actions tab, check the build job.
 4. Configure persistent signing before the first TV installation if you want future updates without uninstalling (see below).
-5. When the build succeeds, create a release with a **new** tag, e.g. `v0.4.0`. The workflow builds and attaches `app-debug.apk` to that release. A tag must point to the commit containing the files.
+5. When the build succeeds, create a release with a **new** tag, e.g. `v0.5.0`. The workflow builds and attaches `app-debug.apk` to that release. A tag must point to the commit containing the files.
 6. Use Downloader on your TV with:
 
    `https://github.com/<owner>/<repo>/releases/latest/download/app-debug.apk`
@@ -106,10 +123,13 @@ The APK is uploaded as the `iptv-player-debug` artifact and for version tags as 
 
 Never commit provider credentials or a signing key. Source authored independently; no reference-repository code was imported.
 
-## Files changed in 0.4.0
+
+## Files in the cumulative 0.5.0 update
 
 - `README.md`
 - `app/build.gradle.kts`
+- `app/src/main/AndroidManifest.xml`
+- `app/src/main/java/com/david/iptvplayer/data/Updates.kt`
 - `app/src/main/java/com/david/iptvplayer/data/XtreamRepository.kt`
 - `app/src/main/java/com/david/iptvplayer/data/model/CatalogueModels.kt`
 - `app/src/main/java/com/david/iptvplayer/ui/AppearanceScreen.kt`
@@ -118,10 +138,18 @@ Never commit provider credentials or a signing key. Source authored independentl
 - `app/src/main/java/com/david/iptvplayer/ui/IptvRoot.kt`
 - `app/src/main/java/com/david/iptvplayer/ui/IptvViewModel.kt`
 - `app/src/main/java/com/david/iptvplayer/ui/LibraryScreen.kt`
+- `app/src/main/java/com/david/iptvplayer/ui/LiveEngine.kt`
 - `app/src/main/java/com/david/iptvplayer/ui/LiveScreen.kt`
+- `app/src/main/java/com/david/iptvplayer/ui/LoginScreen.kt`
 - `app/src/main/java/com/david/iptvplayer/ui/PlaybackScreen.kt`
 - `app/src/main/java/com/david/iptvplayer/ui/TvComponents.kt`
+- `app/src/main/java/com/david/iptvplayer/ui/UpdatePrompt.kt`
 - `app/src/main/java/com/david/iptvplayer/ui/VideoTiming.kt`
 - `app/src/main/java/com/david/iptvplayer/ui/theme/Theme.kt`
+- `app/src/main/res/drawable/ic_launcher.xml`
+- `app/src/main/res/drawable/play_mark.xml`
+- `app/src/main/res/drawable/tv_banner.xml`
 - `app/src/main/res/raw/dashboard.png`
+- `app/src/main/res/xml/update_paths.xml`
 - `app/src/test/java/com/david/iptvplayer/data/ChannelQueueTest.kt`
+- `app/src/test/java/com/david/iptvplayer/data/UpdateVersionTest.kt`

@@ -25,7 +25,7 @@ import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
-const val USER_AGENT = "IPTVPlayer/0.4.0 (Android TV)"
+const val USER_AGENT = "IPTVPlayer/0.5.0 (Android TV)"
 private fun JsonElement?.obj() = this as? JsonObject
 private fun JsonElement?.text(): String = (this as? JsonPrimitive)?.contentOrNull.orEmpty()
 private fun JsonElement?.int(): Int = text().toDoubleOrNull()?.toInt() ?: 0

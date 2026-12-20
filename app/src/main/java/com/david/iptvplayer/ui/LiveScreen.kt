@@ -39,7 +39,7 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 
 @Composable
-fun LiveScreen(state:IptvUiState,vm:IptvViewModel,onPlay:(Playback)->Unit,onGuide:()->Unit,initialCategory:String) {
+fun LiveScreen(state:IptvUiState,vm:IptvViewModel,onPlay:(Playback)->Unit,onGuide:()->Unit,initialCategory:String,handoff:LiveHandoff) {
     val c=state.session!!.credentials
     val cat=state.catalogue
     val settings=state.settings
@@ -90,7 +90,10 @@ fun LiveScreen(state:IptvUiState,vm:IptvViewModel,onPlay:(Playback)->Unit,onGuid
     }
     LaunchedEffect(cat.liveChannels.size) { vm.startGuide() }
     fun play(ch:LiveChannel,playlist:List<LiveChannel>,index:Int=playlist.indexOfFirst { it.id==ch.id }.coerceAtLeast(0)) {
-        if(playlist.isNotEmpty()) onPlay(vm.repository.livePlayback(c,playlist,index))
+        if(playlist.isNotEmpty()) {
+            handoff.select(vm.repository.live(c,ch))
+            onPlay(vm.repository.livePlayback(c,playlist,index))
+        }
     }
     Row(Modifier.fillMaxSize(),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
         LazyColumn(Modifier.width(142.dp).fillMaxHeight(),verticalArrangement=Arrangement.spacedBy(5.dp),contentPadding=PaddingValues(3.dp)) {
@@ -132,7 +135,7 @@ fun LiveScreen(state:IptvUiState,vm:IptvViewModel,onPlay:(Playback)->Unit,onGuid
             if(selected!=null) {
                 val ch=selected
                 val item=remember(c,ch) { vm.repository.live(c,ch) }
-                if(appearance.preview) Preview(item,Modifier.fillMaxWidth().aspectRatio(16f/9f)) else Artwork(ch.icon,ch.name,Modifier.fillMaxWidth().aspectRatio(16f/9f).clip(RoundedCornerShape(10.dp)),true)
+                if(appearance.preview) Preview(item,handoff,Modifier.fillMaxWidth().aspectRatio(16f/9f)) else Artwork(ch.icon,ch.name,Modifier.fillMaxWidth().aspectRatio(16f/9f).clip(RoundedCornerShape(10.dp)),true)
                 Text(ch.name,fontSize=21.sp,fontWeight=FontWeight.Bold)
                 Text(if(ch.number>0) "Channel ${ch.number}" else "Live TV",color=MaterialTheme.colorScheme.onSurfaceVariant,fontSize=12.sp)
                 Pill(if("live:${ch.id}" in settings.favourites) "★  Remove favourite" else "☆  Add to favourites",modifier=Modifier.focusRequester(fav),onClick={vm.favourite("live:${ch.id}")})
@@ -159,40 +162,58 @@ private fun ProgrammeCard(label:String,p:Programme?,now:Long) {
 
 @OptIn(UnstableApi::class)
 @Composable
-private fun Preview(item:PlayItem,modifier:Modifier) {
+private fun Preview(item:PlayItem,handoff:LiveHandoff,modifier:Modifier) {
     val context=LocalContext.current
     var player by remember(item.id) { mutableStateOf<ExoPlayer?>(null) }
     var frame by remember(item.id) { mutableStateOf(false) }
     LaunchedEffect(item.id) {
         delay(900)
-        val p=ExoPlayer.Builder(context).setMediaSourceFactory(DefaultMediaSourceFactory(DefaultHttpDataSource.Factory().setUserAgent(USER_AGENT))).build()
+        val engine=Engine(context,true)
+        handoff.preview=engine
+        engine.previewId=item.id
+        val p=engine.player
         player=p
-        var fallback=false
         p.volume=0f
-        p.trackSelectionParameters=p.trackSelectionParameters.buildUpon().setMaxVideoSize(640,360).setMaxVideoBitrate(800000).build()
-        p.addListener(object:Player.Listener {
+        p.trackSelectionParameters=p.trackSelectionParameters.buildUpon()
+            .setMaxVideoSize(640,360).setMaxVideoBitrate(800000).build()
+        val listener=object:Player.Listener {
             override fun onRenderedFirstFrame() { frame=true }
             override fun onPlayerError(error:PlaybackException) {
-                if(!fallback && item.fallback!=null) { fallback=true;p.setMediaItem(MediaItem.fromUri(item.fallback));p.prepare();p.play() }
-                else { frame=false;p.stop() }
+                if(!engine.ts && item.fallback!=null) {
+                    engine.ts=true
+                    p.setMediaItem(MediaItem.fromUri(item.fallback))
+                    p.prepare()
+                    p.play()
+                } else { frame=false;p.stop() }
             }
-        })
-        p.setMediaItem(MediaItem.fromUri(item.url));p.prepare();p.play()
-        try { kotlinx.coroutines.awaitCancellation() } finally { p.release();player=null }
+        }
+        engine.previewListener=listener
+        p.addListener(listener)
+        p.setMediaItem(MediaItem.fromUri(item.url))
+        p.prepare()
+        p.play()
+        try { kotlinx.coroutines.awaitCancellation() } finally {
+            if(handoff.preview===engine) {
+                handoff.preview=null
+                engine.detachPreview()
+                p.release()
+            }
+            player=null
+        }
     }
     DisposableEffect(player) {
         val owner=context as? LifecycleOwner
         val p=player
         val watcher=LifecycleEventObserver { _,event->
             if(event==Lifecycle.Event.ON_STOP) { p?.stop();frame=false }
-            if(event==Lifecycle.Event.ON_START && p!=null) { p.prepare();p.play() }
+            if(event==Lifecycle.Event.ON_START && p!=null && p.playbackState==Player.STATE_IDLE && p.playerError==null) { p.prepare();p.play() }
         }
         owner?.lifecycle?.addObserver(watcher)
         onDispose { owner?.lifecycle?.removeObserver(watcher) }
     }
     Box(modifier.clip(RoundedCornerShape(10.dp)).background(Color.Black)) {
         val p=player
-        if(p!=null) AndroidView(factory={ctx-> (android.view.LayoutInflater.from(ctx).inflate(R.layout.preview_player,null) as PlayerView).apply { useController=false;this.player=p;isFocusable=false;descendantFocusability=android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS } },update={it.player=p},modifier=Modifier.fillMaxSize())
+        if(p!=null) AndroidView(factory={ctx-> (android.view.LayoutInflater.from(ctx).inflate(R.layout.preview_player,null) as PlayerView).apply { useController=false;this.player=p;isFocusable=false;descendantFocusability=android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS } },update={it.player=p},onReset=null,onRelease={it.player=null},modifier=Modifier.fillMaxSize())
         if(!frame) Artwork(item.artwork,item.title,Modifier.fillMaxSize(),true)
     }
 }

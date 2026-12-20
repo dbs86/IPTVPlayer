@@ -131,21 +131,22 @@ fun MovieDetail(movie:Movie,state:IptvUiState,vm:IptvViewModel,onPlay:()->Unit,o
     val requester=remember { FocusRequester() }
     LaunchedEffect(Unit) { requester.requestFocus() }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(15.dp)) {
-        Pill("‹ Back",modifier=Modifier.focusRequester(requester),onClick=onBack)
+        Pill("‹ Back",onClick=onBack)
         info?.backdrop?.takeIf { it.isNotBlank() }?.let { Artwork(it,movie.name,Modifier.fillMaxWidth().height(135.dp).clip(RoundedCornerShape(12.dp))) }
         Row(horizontalArrangement=Arrangement.spacedBy(20.dp)) {
             Artwork(movie.poster,movie.name,Modifier.width(175.dp).aspectRatio(2f/3f).clip(RoundedCornerShape(12.dp)))
             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(10.dp)) {
                 Text(movie.name,fontSize=30.sp,fontWeight=FontWeight.Bold)
                 if(movie.rating.isNotBlank()) Text("★ ${movie.rating}",color=MaterialTheme.colorScheme.primary)
+                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                    Pill(if(state.settings.resume.any { it.id==key }) "▶ Resume" else "▶ Play",true,modifier=Modifier.focusRequester(requester),onClick=onPlay)
+                    Pill(if(key in state.settings.favourites) "♥ Remove from My List" else "♡ My List",onClick={vm.favourite(key)})
+                }
                 val plot=info?.plot?.ifBlank { movie.plot } ?: movie.plot
                 if(plot.isNotBlank()) Text(plot,fontSize=15.sp)
                 info?.cast?.takeIf { it.isNotBlank() }?.let { Text("Cast: $it",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant) }
                 info?.director?.takeIf { it.isNotBlank() }?.let { Text("Director: $it",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant) }
-                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                    Pill(if(state.settings.resume.any { it.id==key }) "▶ Resume" else "▶ Play",true,onClick=onPlay)
-                    Pill(if(key in state.settings.favourites) "♥ Remove from My List" else "♡ My List",onClick={vm.favourite(key)})
-                }
+
             }
         }
     }

@@ -68,13 +68,7 @@ fun LoginScreen(
     ) {
         Column(modifier = Modifier.weight(1f).padding(end = 50.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier.clip(RoundedCornerShape(10.dp))
-                        .background(MaterialTheme.colorScheme.primary)
-                        .padding(horizontal = 12.dp, vertical = 8.dp)
-                ) {
-                    Text("IP", color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Black)
-                }
+                androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(com.david.iptvplayer.R.drawable.play_mark),null,Modifier.width(44.dp).height(44.dp))
                 Spacer(Modifier.width(12.dp))
                 Text("IPTV", fontSize = 26.sp, fontWeight = FontWeight.Bold)
             }

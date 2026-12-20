@@ -34,18 +34,23 @@ private enum class HomeTab(val label:String) { LIVE("Live TV"),MOVIES("Movies"),
 fun IptvRoot(vm:IptvViewModel=hiltViewModel()) {
     val state by vm.state.collectAsState()
     if(!state.settingsReady) { Box(Modifier.fillMaxSize().background(Color.Black));return }
+    var manual by remember { mutableIntStateOf(0) }
+    var playing by remember { mutableStateOf(false) }
     IptvTheme(state.settings.appearance) {
+        UpdatePrompt(manual,playing)
         Surface(Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.background) {
             when {
                 state.restoring->Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){CircularProgressIndicator()}
                 state.session==null->LoginScreen(state.connecting,state.error,vm::connect,vm::clearError)
-                else->key(state.session!!.credentials.server,state.session!!.credentials.username) { HomeScreen(state,vm) }
+                else->key(state.session!!.credentials.server,state.session!!.credentials.username) { HomeScreen(state,vm,{ manual++ },{ playing=it }) }
             }
         }
     }
 }
 @Composable
-private fun HomeScreen(state:IptvUiState,vm:IptvViewModel) {
+private fun HomeScreen(state:IptvUiState,vm:IptvViewModel,checkUpdates:()->Unit,setPlaying:(Boolean)->Unit) {
+    val handoff=remember { LiveHandoff() }
+    DisposableEffect(Unit) { onDispose { handoff.clear();setPlaying(false) } }
     var tab by rememberSaveable { mutableStateOf(HomeTab.LIVE) }
     var playback by remember { mutableStateOf<Playback?>(null) }
     var movie by remember { mutableStateOf<Movie?>(null) }
@@ -58,7 +63,7 @@ private fun HomeScreen(state:IptvUiState,vm:IptvViewModel) {
     val tabFocus=remember { HomeTab.entries.associateWith { FocusRequester() } }
     val c=state.session!!.credentials
     val play: (Playback)->Unit = { playback=it }
-    fun closeDetails() { movie=null;series=null;guide=false }
+
     fun openResume(entry:ResumeEntry) {
         if(entry.seriesId.isBlank()) state.catalogue.movies.firstOrNull { "movie:${it.id}"==entry.id }?.let { movie=it;playback=Playback(listOf(vm.repository.movie(c,it)),0,false) }
         else { resume=entry;resumeError=null }
@@ -77,33 +82,42 @@ private fun HomeScreen(state:IptvUiState,vm:IptvViewModel) {
     }
     val holder=rememberSaveableStateHolder()
     val activePlayback=playback
+    SideEffect { setPlaying(activePlayback!=null) }
     if(activePlayback!=null) {
-        PlaybackScreen(activePlayback,state,vm,onBack={playback=null})
+        PlaybackScreen(activePlayback,state,vm,handoff,onBack={playback=null})
         return
     }
-    BackHandler(enabled=browseLive && tab==HomeTab.LIVE && !guide && movie==null && series==null) { browseLive=false }
-
-    val requestTab=movie==null && series==null && !guide
-    LaunchedEffect(requestTab) { if(requestTab) runCatching { tabFocus.getValue(tab).requestFocus() } }
+    // Remove the navigation focus targets while a nested route owns the remote.
+    val film=movie
+    val show=series
+    if(film!=null || show!=null || guide) {
+        Box(Modifier.fillMaxSize().padding(22.dp)) {
+            when {
+                film!=null -> MovieDetail(film,state,vm,{
+                    playback=Playback(listOf(vm.repository.movie(c,film)),0,false)
+                },{movie=null})
+                show!=null -> SeriesScreen(show,state,vm,play,{series=null})
+                else -> GuideScreen(state,vm,play,{guide=false})
+            }
+        }
+        return
+    }
+    BackHandler(enabled=browseLive && tab==HomeTab.LIVE) { browseLive=false }
+    var navReady by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        tabFocus.getValue(tab).requestFocus()
+        navReady=true
+    }
     Column(Modifier.fillMaxSize().padding(horizontal=22.dp,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(9.dp)) {
         Row(Modifier.fillMaxWidth().height(49.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            val accent=MaterialTheme.colorScheme.primary
-            Canvas(Modifier.size(32.dp)) {
-                val triangle=androidx.compose.ui.graphics.Path().apply {
-                    moveTo(size.width*.18f,size.height*.1f)
-                    lineTo(size.width*.91f,size.height*.5f)
-                    lineTo(size.width*.18f,size.height*.9f)
-                    close()
-                }
-                drawPath(triangle,accent,style=androidx.compose.ui.graphics.drawscope.Stroke(width=5.dp.toPx(),join=androidx.compose.ui.graphics.StrokeJoin.Round))
-            }
+            Image(androidx.compose.ui.res.painterResource(com.david.iptvplayer.R.drawable.play_mark),null,Modifier.size(36.dp))
             Text("IPTV",fontSize=23.sp,fontWeight=FontWeight.Black)
             Spacer(Modifier.width(12.dp))
             HomeTab.entries.forEach { t->
                 var focused by remember { mutableStateOf(false) }
                 Column(Modifier.weight(1f).focusRequester(tabFocus.getValue(t)).onFocusChanged {
                     focused=it.isFocused
-                    if(focused && tab!=t) { tab=t;closeDetails() }
+                    if(focused && navReady && tab!=t) tab=t
                 }.focusable().padding(horizontal=4.dp,vertical=3.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(6.dp)) {
                     Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)) {
                         if(t==HomeTab.ACCOUNT || t==HomeTab.APPEARANCE)
@@ -119,17 +133,12 @@ private fun HomeScreen(state:IptvUiState,vm:IptvViewModel) {
         if(state.catalogueError!=null) Text(state.catalogueError!!,fontSize=11.sp,color=MaterialTheme.colorScheme.error)
         if(state.loading) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            when {
-                guide->GuideScreen(state,vm,play,{guide=false})
-                movie!=null->MovieDetail(movie!!,state,vm,{playback=Playback(listOf(vm.repository.movie(c,movie!!)),0,false)},{movie=null})
-                series!=null->SeriesScreen(series!!,state,vm,play,{series=null})
-                else->when(tab) {
-                    HomeTab.LIVE->if(browseLive) holder.SaveableStateProvider("live-$liveStart") { LiveScreen(state,vm,play,{guide=true},liveStart) } else LiveDashboard(state,vm,{ section -> liveStart=section;browseLive=true },{guide=true},{openResume(it)},{tabFocus.getValue(HomeTab.MOVIES).requestFocus()},{tabFocus.getValue(HomeTab.SHOWS).requestFocus()},play)
+            when(tab) {
+                    HomeTab.LIVE->if(browseLive) holder.SaveableStateProvider("live-$liveStart") { LiveScreen(state,vm,play,{guide=true},liveStart,handoff) } else LiveDashboard(state,vm,{ section -> liveStart=section;browseLive=true },{guide=true},{openResume(it)},{tabFocus.getValue(HomeTab.MOVIES).requestFocus()},{tabFocus.getValue(HomeTab.SHOWS).requestFocus()},play)
                     HomeTab.MOVIES->holder.SaveableStateProvider("movies") { LibraryScreen(state,vm,false,{movie=it},{series=it},{openResume(it)}) }
                     HomeTab.SHOWS->holder.SaveableStateProvider("shows") { LibraryScreen(state,vm,true,{movie=it},{series=it},{openResume(it)}) }
                     HomeTab.APPEARANCE->AppearanceScreen(state.settings.appearance,vm::appearance)
-                    HomeTab.ACCOUNT->AccountScreen(state,vm)
-                }
+                    HomeTab.ACCOUNT->AccountScreen(state,vm,checkUpdates)
             }
         }
     }
@@ -195,7 +204,7 @@ private fun LiveDashboard(state:IptvUiState,vm:IptvViewModel,browse:(String)->Un
 }
 
 @Composable
-private fun AccountScreen(state:IptvUiState,vm:IptvViewModel) {
+private fun AccountScreen(state:IptvUiState,vm:IptvViewModel,checkUpdates:()->Unit) {
     val session=state.session!!
     var manage by remember { mutableStateOf(false) }
     var logout by remember { mutableStateOf(false) }
@@ -211,6 +220,7 @@ private fun AccountScreen(state:IptvUiState,vm:IptvViewModel) {
             Pill(if(manage) "Close category settings" else "Manage categories",onClick={manage=!manage})
             Pill("Log out",onClick={logout=true})
         }
+        Pill("IPTV "+com.david.iptvplayer.BuildConfig.VERSION_NAME+"   ·   Check for updates",onClick=checkUpdates)
         if(manage) {
             for((prefix,categories) in listOf("live:" to state.catalogue.liveCategories,"movie:" to state.catalogue.movieCategories,"series:" to state.catalogue.seriesCategories)) {
                 Text(when(prefix){"live:"->"Live TV";"movie:"->"Movies";else->"TV Shows"},fontWeight=FontWeight.Bold)

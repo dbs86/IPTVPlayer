@@ -36,7 +36,7 @@ import kotlinx.coroutines.delay
 
 @OptIn(UnstableApi::class)
 @Composable
-fun PlaybackScreen(playback:Playback,state:IptvUiState,vm:IptvViewModel,onBack:()->Unit) {
+fun PlaybackScreen(playback:Playback,state:IptvUiState,vm:IptvViewModel,handoff:LiveHandoff,onBack:()->Unit) {
     val context=LocalContext.current
     val items=playback.items
     var index by remember { mutableIntStateOf(playback.index.coerceIn(items.indices)) }
@@ -45,7 +45,13 @@ fun PlaybackScreen(playback:Playback,state:IptvUiState,vm:IptvViewModel,onBack:(
     var overlayTick by remember { mutableIntStateOf(0) }
     var error by remember { mutableStateOf<String?>(null) }
     var retry by remember { mutableIntStateOf(0) }
-    var player by remember { mutableStateOf<ExoPlayer?>(null) }
+    val engine=remember { handoff.take() ?: Engine(context,playback.live) }
+    val player=engine.player
+    val prefs=remember { context.getSharedPreferences("playback",0) }
+    var maximum by remember { mutableStateOf(prefs.getBoolean("maximum",true)) }
+    var buffering by remember { mutableStateOf(false) }
+    var format by remember(index) { mutableStateOf("") }
+    LaunchedEffect(maximum) { engine.fullQuality(maximum) }
     var zoom by remember { mutableStateOf(false) }
     var sleep by remember { mutableIntStateOf(0) }
     var controlsVisible by remember { mutableStateOf(false) }
@@ -53,8 +59,13 @@ fun PlaybackScreen(playback:Playback,state:IptvUiState,vm:IptvViewModel,onBack:(
     var digits by remember { mutableStateOf("") }
     var trackMode by remember { mutableStateOf<Int?>(null) }
     val item=remember(items,index) { items[index] }
-    val timing=remember { VideoTiming() }
-    var offset by remember(index) { mutableIntStateOf(0) }
+    val timing=engine.timing
+    val syncKey="sync/"+state.session!!.credentials.server.hashCode()+"/"+item.id
+    var offset by remember(index) { mutableIntStateOf(if(playback.live) prefs.getInt(syncKey,0) else 0) }
+    fun setDelay(ms:Int) {
+        offset=ms.coerceIn(-500,500)
+        if(playback.live) prefs.edit().putInt(syncKey,offset).apply()
+    }
     var restartAt by remember(index) { mutableStateOf<Long?>(null) }
     SideEffect { timing.delayMs=offset }
     val initialResumes=remember { state.settings.resume.associateBy { it.id } }
@@ -89,34 +100,31 @@ fun PlaybackScreen(playback:Playback,state:IptvUiState,vm:IptvViewModel,onBack:(
     BackHandler {
         if(trackMode!=null) trackMode=null else if(menu) menu=false else { save(player,index);onBack() }
     }
-    LaunchedEffect(Unit) {
-        // Let the removed preview finish releasing the connection before opening the player.
-        delay(350)
-        player=ExoPlayer.Builder(context,timing.factory(context)).setMediaSourceFactory(
-            DefaultMediaSourceFactory(DefaultHttpDataSource.Factory().setUserAgent(USER_AGENT).setAllowCrossProtocolRedirects(true))
-        ).build()
-    }
     DisposableEffect(player) {
         val p=player
         val owner=context as? LifecycleOwner
         val watcher=LifecycleEventObserver { _,event->
             if(event==Lifecycle.Event.ON_STOP) { save(p,index);if(playback.live) p?.stop() else p?.pause() }
-            if(event==Lifecycle.Event.ON_START && playback.live && p!=null) { p.prepare();p.play() }
+            if(event==Lifecycle.Event.ON_START && playback.live && p.playbackState==Player.STATE_IDLE && p.mediaItemCount>0) { p.prepare();p.play() }
         }
         owner?.lifecycle?.addObserver(watcher)
         onDispose { owner?.lifecycle?.removeObserver(watcher);p?.release() }
     }
     LaunchedEffect(player,index,retry) {
-        val p=player ?: return@LaunchedEffect
+        val p=player
         error=null
-        p.stop();p.clearMediaItems()
-        var fallback=false
+        val warm=engine.promoted && engine.previewId==item.id && p.playerError==null
+        engine.promoted=false
+        buffering=!warm || p.playbackState==Player.STATE_BUFFERING
+        if(!warm) { p.stop();p.clearMediaItems() }
+        var fallback=warm && engine.ts
         val listener=object:Player.Listener {
             override fun onPlayerError(e:PlaybackException) {
                 if(!fallback && item.fallback!=null) { fallback=true;p.setMediaItem(MediaItem.fromUri(item.fallback));p.prepare();p.play() }
-                else { error="Stream unavailable. Open options to resync.";overlay=true }
+                else { buffering=false;error="Stream unavailable. Open options to resync.";overlay=true }
             }
             override fun onPlaybackStateChanged(playbackState:Int) {
+                buffering=playbackState==Player.STATE_BUFFERING
                 if(playbackState==Player.STATE_ENDED && !playback.live) {
                     vm.progress(ResumeEntry(item.id,item.title,item.artwork,p.duration,p.duration,item.seriesId))
                     if(index<items.lastIndex) { previous=index;index++ } else onBack()
@@ -124,10 +132,11 @@ fun PlaybackScreen(playback:Playback,state:IptvUiState,vm:IptvViewModel,onBack:(
             }
         }
         p.addListener(listener)
-        p.setMediaItem(MediaItem.fromUri(item.url))
+        if(!warm) p.setMediaItem(MediaItem.fromUri(item.url))
         if(!playback.live) (restartAt ?: initialResumes[item.id]?.position)?.takeIf { it>0 }?.let { p.seekTo(it) }
         restartAt=null
-        p.prepare();p.play()
+        if(!warm) p.prepare()
+        p.play()
         try {
             if(playback.live) {
                 var watched=false
@@ -136,7 +145,14 @@ fun PlaybackScreen(playback:Playback,state:IptvUiState,vm:IptvViewModel,onBack:(
             } else while(true) { delay(10000);save(p,index) }
         } finally { p.removeListener(listener) }
     }
-    LaunchedEffect(overlayTick,index,menu,error) { if(playback.live && !menu && error==null) { delay(5500);overlay=false } }
+    LaunchedEffect(menu,overlay,index) {
+        while(menu || overlay) {
+            val f=player.videoFormat
+            format=if(f!=null && f.height>0) "${f.width} × ${f.height}" else ""
+            delay(1500)
+        }
+    }
+    LaunchedEffect(overlayTick,index,menu,error) { if(!menu && error==null) { delay(5500);overlay=false } }
     LaunchedEffect(digits) {
         if(digits.isNotEmpty()) { delay(1000);val number=digits.toIntOrNull();val target=playback.channels.indexOfFirst { it.number==number };digits="";if(target>=0) zap(target) }
     }
@@ -146,7 +162,7 @@ fun PlaybackScreen(playback:Playback,state:IptvUiState,vm:IptvViewModel,onBack:(
         val native=e.nativeKeyEvent
         if(e.type==KeyEventType.KeyDown && native.repeatCount==0) handle(native.keyCode) else if(e.type==KeyEventType.KeyUp && playback.live && !menu && native.keyCode in listOf(NativeKey.KEYCODE_DPAD_UP,NativeKey.KEYCODE_DPAD_DOWN,NativeKey.KEYCODE_DPAD_CENTER,NativeKey.KEYCODE_ENTER,NativeKey.KEYCODE_CHANNEL_UP,NativeKey.KEYCODE_CHANNEL_DOWN,NativeKey.KEYCODE_DPAD_LEFT,NativeKey.KEYCODE_DPAD_RIGHT)) true else false
     }) {
-        if(p!=null) AndroidView(factory={ctx->
+        AndroidView(factory={ctx->
             object:PlayerView(ctx) {
                 override fun dispatchKeyEvent(event:NativeKey):Boolean {
                     if(!playback.live && event.action==NativeKey.ACTION_DOWN && event.repeatCount==1 &&
@@ -163,15 +179,16 @@ fun PlaybackScreen(playback:Playback,state:IptvUiState,vm:IptvViewModel,onBack:(
             Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent,Color(0xEE05080D)))).padding(26.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(15.dp)) {
                 Artwork(item.artwork,item.title,Modifier.size(74.dp).clip(RoundedCornerShape(10.dp)),true)
                 Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)) {
-                    Text("LIVE  •  ${index+1} of ${items.size}",color=Color(0xFFFA6475),fontSize=12.sp,fontWeight=FontWeight.Bold)
+                    Text("LIVE  •  ${index+1} of ${items.size}    $format",color=Color(0xFFFA6475),fontSize=12.sp,fontWeight=FontWeight.Bold)
                     Text(item.title,color=Color.White,fontSize=24.sp,fontWeight=FontWeight.Bold)
                     Text(error ?: "↑ ↓  Channel     ←  Last channel     →  Options     OK  Info",fontSize=12.sp,color=Color.LightGray)
                 }
             }
         } else if(!playback.live) {
-            Text(item.title+"  ·  ↑ Options",Modifier.align(Alignment.TopStart).background(Color.Black.copy(alpha=.65f)).padding(13.dp),color=Color.White,fontSize=16.sp)
+            if(overlay || controlsVisible) Text(item.title+"  ·  ↑ Options",Modifier.align(Alignment.TopStart).background(Color.Black.copy(alpha=.65f)).padding(13.dp),color=Color.White,fontSize=16.sp)
             if(error!=null) Text(error!!,Modifier.align(Alignment.Center).background(Color.Black).padding(15.dp),color=Color.White)
         }
+        if(buffering && error==null) CircularProgressIndicator(Modifier.align(Alignment.Center))
         if(digits.isNotBlank()) Text(digits,Modifier.align(Alignment.TopEnd).padding(25.dp).background(Color.Black).padding(15.dp),color=Color.White,fontSize=30.sp)
         if(menu) AlertDialog(onDismissRequest={menu=false},title={Text("Playback options")},text={
             Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(7.dp)) {
@@ -179,12 +196,16 @@ fun PlaybackScreen(playback:Playback,state:IptvUiState,vm:IptvViewModel,onBack:(
                     if(!playback.live) restartAt=p?.currentPosition
                     retry++;menu=false
                 })
+                Pill(if(maximum) "Highest supported quality  $format" else "Adaptive quality  $format",onClick={
+                    maximum=!maximum
+                    prefs.edit().putBoolean("maximum",maximum).apply()
+                })
                 Text("Picture delay  $offset ms",fontWeight=FontWeight.Bold)
                 Text("Sound late? Delay the picture. Sound early? Advance it.",fontSize=12.sp)
                 Row(horizontalArrangement=Arrangement.spacedBy(5.dp)) {
-                    Pill("−50 ms",onClick={offset=(offset-50).coerceAtLeast(-500)})
-                    Pill("Reset",onClick={offset=0})
-                    Pill("+50 ms",onClick={offset=(offset+50).coerceAtMost(500)})
+                    Pill("−25 ms",onClick={setDelay(offset-25)})
+                    Pill("Reset",onClick={setDelay(0)})
+                    Pill("+25 ms",onClick={setDelay(offset+25)})
                 }
                 Pill(if(zoom) "Picture: Zoom" else "Picture: Fit",onClick={zoom=!zoom})
                 Pill("Audio tracks",onClick={trackMode=C.TRACK_TYPE_AUDIO})
@@ -194,11 +215,11 @@ fun PlaybackScreen(playback:Playback,state:IptvUiState,vm:IptvViewModel,onBack:(
                 if(playback.live) Pill("Last channel",onClick={zap(previous);menu=false})
             }
         },confirmButton={Pill("Close",onClick={menu=false})})
-        if(trackMode!=null && p!=null) {
+        if(trackMode!=null) {
             val type=trackMode!!
             val groups=p.currentTracks.groups.filter { it.type==type }
             AlertDialog(onDismissRequest={trackMode=null},title={Text(if(type==C.TRACK_TYPE_AUDIO)"Audio" else "Subtitles")},text={
-                Column(verticalArrangement=Arrangement.spacedBy(5.dp)) {
+                Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(5.dp)) {
                     if(type==C.TRACK_TYPE_TEXT) Pill("Off",onClick={p.trackSelectionParameters=p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(type,true).build();trackMode=null})
                     groups.forEach { group -> for(i in 0 until group.length) {
                         val format=group.getTrackFormat(i)
